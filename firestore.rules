@@ -25,6 +25,14 @@ service cloud.firestore {
       allow write: if false; // admin only via Firebase console / server SDK
     }
 
+    // Supply Wish List — fulfilment events (subcollection)
+    match /accounts/{accountId}/supplyRequestItems/{itemId}/fulfilmentEvents/{eventId} {
+      allow read: if request.auth != null && request.auth.uid == accountId;
+      allow create: if request.auth != null && request.auth.uid == accountId
+                    && request.resource.data.accountId == accountId;
+      allow update, delete: if false; // corrections use new events only
+    }
+
     // Supply Wish List — requests
     match /accounts/{accountId}/supplyRequests/{requestId} {
       allow read: if request.auth != null && request.auth.uid == accountId;

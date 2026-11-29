@@ -5,16 +5,20 @@ import {
   getAllRequestItems, getDashboardCounts, getPurchasingList, bulkApprove, bulkHold,
   type WishListRequestItem, type RequestStatus, type PurchasingLineItem,
 } from '../lib/wishlist'
+import DispatchSheet from '../components/DispatchSheet'
 import RequestItemSheet from '../components/RequestItemSheet'
 import { Package, Zap, ChevronDown, ChevronUp, Search, X } from 'lucide-react'
 
 type View = 'all' | 'byShop' | 'byItem'
 
 const STATUS_CONFIG: Record<RequestStatus, { label: string; colour: string; bg: string }> = {
-  requested: { label: 'New',       colour: 'text-blue-600',   bg: 'bg-blue-50 border-blue-200' },
-  approved:  { label: 'Approved',  colour: 'text-green-600',  bg: 'bg-green-50 border-green-200' },
-  on_hold:   { label: 'On Hold',   colour: 'text-orange-600', bg: 'bg-orange-50 border-orange-200' },
-  rejected:  { label: 'Rejected',  colour: 'text-red-600',    bg: 'bg-red-50 border-red-200' },
+  requested:     { label: 'New',          colour: 'text-blue-600',   bg: 'bg-blue-50 border-blue-200' },
+  approved:      { label: 'Approved',     colour: 'text-green-600',  bg: 'bg-green-50 border-green-200' },
+  ready_to_send: { label: 'Ready',        colour: 'text-yellow-700', bg: 'bg-yellow-50 border-yellow-300' },
+  on_the_way:    { label: 'On the Way',   colour: 'text-blue-700',   bg: 'bg-blue-100 border-blue-300' },
+  received:      { label: 'Received',     colour: 'text-gray-500',   bg: 'bg-gray-100 border-gray-200' },
+  on_hold:       { label: 'On Hold',      colour: 'text-orange-600', bg: 'bg-orange-50 border-orange-200' },
+  rejected:      { label: 'Rejected',     colour: 'text-red-600',    bg: 'bg-red-50 border-red-200' },
 }
 
 function StatusBadge({ status }: { status: RequestStatus }) {
@@ -48,6 +52,8 @@ export default function ShopRequestsPage() {
 
   // Review sheet
   const [reviewing, setReviewing] = useState<WishListRequestItem | null>(null)
+  const [dispatching, setDispatching] = useState<WishListRequestItem[]>([])
+  const [dispatchMode, setDispatchMode] = useState<'ready_to_send' | 'dispatch'>('dispatch')
 
   // By shop: selected location
   const [shopSelected, setShopSelected] = useState<string | null>(null)
@@ -213,7 +219,8 @@ export default function ShopRequestsPage() {
             {filtered.map(item => (
               <RequestCard key={item.id} item={item} selected={selected.has(item.id)}
                 onToggle={() => toggleSelect(item.id)}
-                onReview={() => setReviewing(item)} />
+                onReview={() => setReviewing(item)}
+                onDispatch={(i, mode) => { setDispatchMode(mode); setDispatching([i]) }} />
             ))}
           </div>
         </div>
@@ -302,6 +309,20 @@ export default function ShopRequestsPage() {
         </div>
       )}
 
+      {/* Dispatch sheet */}
+      {dispatching.length > 0 && accountId && user && (
+        <DispatchSheet
+          items={dispatching}
+          accountId={accountId}
+          locationId={dispatching[0].locationId}
+          byId={user.uid}
+          byName={user.displayName ?? 'Manager'}
+          mode={dispatchMode}
+          onClose={() => setDispatching([])}
+          onSaved={async () => { setDispatching([]); await reload() }}
+        />
+      )}
+
       {/* Review sheet */}
       {reviewing && accountId && user && (
         <RequestItemSheet
@@ -337,8 +358,9 @@ export default function ShopRequestsPage() {
 
 // ─── Shared request card ──────────────────────────────────────────────────────
 
-function RequestCard({ item, selected, onToggle, onReview }: {
+function RequestCard({ item, selected, onToggle, onReview, onDispatch }: {
   item: WishListRequestItem; selected: boolean; onToggle: () => void; onReview: () => void
+  onDispatch?: (item: WishListRequestItem, mode: "ready_to_send" | "dispatch") => void
 }) {
   const isEligible = ['requested', 'on_hold'].includes(item.status)
   return (
@@ -375,6 +397,12 @@ function RequestCard({ item, selected, onToggle, onReview }: {
                 className="text-xs text-navy font-semibold border border-navy/20 px-2.5 py-1 rounded-lg hover:bg-blue-50 transition">
                 Review
               </button>
+              {(['approved','ready_to_send','on_the_way']).includes(item.status as string) && onDispatch && (
+                <button onClick={() => onDispatch(item, 'dispatch')}
+                  className="text-xs text-green-600 font-semibold border border-green-200 px-2.5 py-1 rounded-lg hover:bg-green-50 transition">
+                  {(item.status as string) === 'on_the_way' ? 'More' : 'Dispatch'}
+                </button>
+              )}
             </div>
           </div>
         </div>

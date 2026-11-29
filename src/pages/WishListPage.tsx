@@ -12,6 +12,7 @@ import {
 import type { SupplyCategory, SupplySubcategory, SupplyItem, SupplyVariant, SupplyUnit, SupplyAttribute } from '../types/supply'
 import WishListProductSheet from '../components/WishListProductSheet'
 import WishListCustomSheet from '../components/WishListCustomSheet'
+import ReceiptSheet from '../components/ReceiptSheet'
 import {
   ClipboardList, Search, Package, ChevronRight, Trash2, AlertTriangle,
   CheckCircle, RotateCcw, Plus, Zap, Clock, ArrowLeft,
@@ -59,6 +60,7 @@ export default function WishListPage() {
   const [requestsLoading, setRequestsLoading] = useState(false)
 
   // Submission
+  const [confirmingReceipt, setConfirmingReceipt] = useState<WishListRequestItem[]>([])
   const [submitting, setSubmitting] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const [submitError, setSubmitError] = useState('')
@@ -435,7 +437,12 @@ export default function WishListPage() {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-start justify-between gap-2">
                           <p className="text-sm font-semibold text-gray-900 truncate">{r.snapshot.displayName}</p>
-                          <span className="text-xs bg-blue-100 text-blue-600 px-2 py-0.5 rounded-full flex-shrink-0 capitalize">{r.status}</span>
+                          <span className={"text-xs px-2 py-0.5 rounded-full flex-shrink-0 capitalize font-semibold " + (
+                        (r.status as string) === 'approved' ? 'bg-green-100 text-green-600' :
+                        (r.status as string) === 'on_the_way' ? 'bg-blue-100 text-blue-700' :
+                        (r.status as string) === 'ready_to_send' ? 'bg-yellow-100 text-yellow-700' :
+                        (r.status as string) === 'received' ? 'bg-gray-100 text-gray-500' : 'bg-blue-100 text-blue-600'
+                      )}>{(r.status as string) === 'ready_to_send' ? 'Ready' : (r.status as string) === 'on_the_way' ? 'On the way' : r.status}</span>
                         </div>
                         <p className="text-xs text-gray-500 mt-0.5">{r.quantity} {r.snapshot.unitName} · by {r.submittedByName}</p>
                         <p className="text-xs text-gray-400 mt-0.5">
@@ -466,6 +473,25 @@ export default function WishListPage() {
           locationId={activeLoc.id}
           onAdd={addToDraft}
           onClose={() => setSelectedItem(null)}
+        />
+      )}
+
+      {/* Phase 4: Receipt confirmation sheet */}
+      {confirmingReceipt.length > 0 && accountId && activeLoc && staff && (
+        <ReceiptSheet
+          items={confirmingReceipt}
+          accountId={accountId}
+          locationId={activeLoc.id}
+          byId={staff.id}
+          byName={staff.name}
+          onClose={() => setConfirmingReceipt([])}
+          onSaved={async () => {
+            setConfirmingReceipt([])
+            if (accountId && activeLoc?.id) {
+              const [reqs, rec] = await Promise.all([getShopRequestItems(accountId, activeLoc.id), getRecentRequestItems(accountId, activeLoc.id)])
+              setRequests(reqs); setRecent(rec)
+            }
+          }}
         />
       )}
 

@@ -294,14 +294,17 @@ export async function getOutstandingForVariant(
 
 // ─── Phase 3 — Management types ───────────────────────────────────────────────
 
-export type RequestStatus = 'requested' | 'approved' | 'on_hold' | 'rejected'
+export type RequestStatus = 'requested' | 'approved' | 'ready_to_send' | 'on_the_way' | 'received' | 'on_hold' | 'rejected'
 
 // Valid status transitions (management-initiated)
 const VALID_TRANSITIONS: Record<RequestStatus, RequestStatus[]> = {
-  requested: ['approved', 'rejected', 'on_hold'],
-  approved:  ['rejected', 'on_hold'],
-  on_hold:   ['approved', 'rejected', 'requested'],
-  rejected:  ['requested'],
+  requested:     ['approved', 'rejected', 'on_hold'],
+  approved:      ['ready_to_send', 'on_the_way', 'rejected', 'on_hold'],
+  ready_to_send: ['on_the_way', 'approved'],
+  on_the_way:    ['received', 'ready_to_send'],
+  on_hold:       ['approved', 'rejected', 'requested'],
+  rejected:      ['requested'],
+  received:      [],
 }
 
 export function canTransition(from: RequestStatus, to: RequestStatus): boolean {
@@ -461,10 +464,12 @@ export interface PurchasingLineItem {
 }
 
 export async function getPurchasingList(accountId: string): Promise<PurchasingLineItem[]> {
+  // Include items that are approved OR dispatched (but not fully received)
+  // Only count the remaining quantity yet to be dispatched
   const snap = await getDocs(query(
     collection(db, `accounts/${accountId}/supplyRequestItems`),
     where('accountId', '==', accountId),
-    where('status', '==', 'approved'),
+    where('status', 'in', ['approved', 'ready_to_send', 'on_the_way']),
   ))
   const items = snap.docs.map(d => ({ id: d.id, ...d.data() } as WishListRequestItem & { id: string })  )
 
@@ -472,7 +477,11 @@ export async function getPurchasingList(accountId: string): Promise<PurchasingLi
   const groups = new Map<string, PurchasingLineItem>()
 
   for (const item of items) {
-    const qty = (item as any).approvedQuantity ?? item.quantity
+    // Only count remaining to dispatch (approved - already dispatched)
+    const approved = (item as any).approvedQuantity ?? item.quantity
+    const dispatched = (item as any).totalDispatchedQty ?? 0
+    const qty = Math.max(0, approved - dispatched)
+    if (qty <= 0) continue  // fully dispatched — skip from purchasing list
 
     if (item.isCustom) {
       // Custom items: never grouped — each is its own line

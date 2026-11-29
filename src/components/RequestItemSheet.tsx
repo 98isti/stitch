@@ -4,6 +4,7 @@ import { X, Package, Zap, Check, ChevronDown, ChevronUp } from 'lucide-react'
 
 const STATUS_LABELS: Record<RequestStatus, string> = {
   requested: 'New', approved: 'Approved', on_hold: 'On Hold', rejected: 'Rejected',
+  ready_to_send: 'Ready', on_the_way: 'On the Way', received: 'Received',
 }
 
 function formatDate(ts: any) {
