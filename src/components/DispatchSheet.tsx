@@ -11,11 +11,12 @@ interface Props {
   byId: string
   byName: string
   mode: 'ready_to_send' | 'dispatch'
+  locationName?: string
   onClose: () => void
   onSaved: () => void
 }
 
-export default function DispatchSheet({ items, accountId, locationId, byId, byName, mode, onClose, onSaved }: Props) {
+export default function DispatchSheet({ items, accountId, locationId, locationName, byId, byName, mode, onClose, onSaved }: Props) {
   // Per-item quantities
   const [quantities, setQuantities] = useState<Record<string, number>>(() => {
     const init: Record<string, number> = {}
@@ -58,7 +59,7 @@ export default function DispatchSheet({ items, accountId, locationId, byId, byNa
           ? `${first.snapshot.displayName} — ${quantities[first.id]} ${first.snapshot.unitName} dispatched.`
           : `${dispatchedItems.length} supply items have been dispatched to your shop.`
         await notifyLocation(
-          accountId, locationId, locationId,
+          accountId, locationId, locationName ?? locationId,
           'wish_list_dispatched',
           'Supplies are on their way',
           summary,

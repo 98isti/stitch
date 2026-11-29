@@ -8,13 +8,14 @@ interface Props {
   items: WishListRequestItem[]  // 1 for single, multiple for bulk
   accountId: string
   locationId: string
+  locationName?: string
   byId: string   // staff session ID
   byName: string
   onClose: () => void
   onSaved: () => void
 }
 
-export default function ReceiptSheet({ items, accountId, locationId, byId, byName, onClose, onSaved }: Props) {
+export default function ReceiptSheet({ items, accountId, locationId, locationName, byId, byName, onClose, onSaved }: Props) {
   const isBulk = items.length > 1
 
   // Per-item quantity defaults to awaitingReceipt
@@ -47,7 +48,7 @@ export default function ReceiptSheet({ items, accountId, locationId, byId, byNam
         : `${items[0].snapshot.displayName} received by ${locationId}${notes ? ': ' + notes.slice(0, 80) : ''}.`
       notifyManagement(accountId, notifType, notifTitle, notifDesc,
         `wish_list_receipt_${accountId}_${locationId}_${Date.now()}`,
-        { locationId, priority: hasIssues ? 'urgent' : 'normal' }
+        { locationId, locationName: locationName ?? locationId, priority: hasIssues ? 'urgent' : 'normal' }
       ).catch(() => {})
       if (isBulk) {
         const payload = items

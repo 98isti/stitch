@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
+import { useLocations } from '../hooks/useLocations'
 import {
   getItem, saveItem, duplicateItem, getCategories, getSubcategories,
   getAttributes, getUnits, getVariants, uploadSupplyImage, deleteSupplyImage,
@@ -13,15 +14,7 @@ import {
   Copy, AlertCircle, Check,
 } from 'lucide-react'
 
-const LOCATION_STUB = [
-  { id: 'bondi', name: 'Bondi Junction' },
-  { id: 'eastgardens', name: 'Eastgardens' },
-  { id: 'warringah', name: 'Warringah' },
-  { id: 'stives', name: 'St Ives' },
-  { id: 'carlingford', name: 'Carlingford' },
-  { id: 'menai', name: 'Menai' },
-  { id: 'chatswood', name: 'Chatswood' },
-]
+// Locations are loaded from Firestore (account-specific)
 
 export default function SupplyItemPage() {
   const navigate = useNavigate()
@@ -30,6 +23,8 @@ export default function SupplyItemPage() {
   const fileRef = useRef<HTMLInputElement>(null)
   const isNew = id === 'new'
 
+  const { locations: rawLocations } = useLocations(accountId)
+  const locations = rawLocations ?? []
   const [loading, setLoading] = useState(!isNew)
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
@@ -290,7 +285,7 @@ export default function SupplyItemPage() {
           {!form.availableAtAll && (
             <div className="space-y-2">
               <p className="text-xs text-gray-500">Select which locations can see this product:</p>
-              {LOCATION_STUB.map(loc => {
+              {locations.map(loc => {
                 const selected = (form.restrictedToLocationIds ?? []).includes(loc.id)
                 return (
                   <label key={loc.id} className={`flex items-center gap-3 p-3 border rounded-xl cursor-pointer ${selected ? 'border-navy bg-blue-50' : 'border-gray-200'}`}>
