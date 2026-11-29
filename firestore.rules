@@ -25,6 +25,18 @@ service cloud.firestore {
       allow write: if false; // admin only via Firebase console / server SDK
     }
 
+    // Supply Wish List — requests
+    match /accounts/{accountId}/supplyRequests/{requestId} {
+      allow read: if request.auth != null && request.auth.uid == accountId;
+      allow create: if request.auth != null && request.auth.uid == accountId;
+      allow update, delete: if false; // management only via admin SDK or later phase
+    }
+    match /accounts/{accountId}/supplyRequestItems/{itemId} {
+      allow read: if request.auth != null && request.auth.uid == accountId;
+      allow create: if request.auth != null && request.auth.uid == accountId;
+      allow update, delete: if false; // management only
+    }
+
     // Error logs — any authenticated user can write (crash reporting)
     // No read access from client — reviewed via admin SDK only
     match /errorLogs/{logId} {

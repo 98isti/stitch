@@ -36,6 +36,12 @@ const MORE_GROUPS = [
     ]
   },
   {
+    label: 'Operations',
+    items: [
+      { label: 'Wish List', icon: '📋', path: '/wish-list' },
+    ]
+  },
+  {
     label: 'App',
     items: [
       { label: 'Settings', icon: '⚙️', path: '/settings' },

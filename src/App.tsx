@@ -54,6 +54,7 @@ import SupplyAttributesPage from './pages/SupplyAttributesPage'
 import SupplyUnitsPage from './pages/SupplyUnitsPage'
 import SupplyItemsPage from './pages/SupplyItemsPage'
 import SupplyItemPage from './pages/SupplyItemPage'
+import WishListPage from './pages/WishListPage'
 
 function AppRoutes() {
   const { user, loading, onboarded } = useAuth()
@@ -147,6 +148,7 @@ function AppRoutes() {
         <Route path="/reports"           element={<ReportsPage />} />
         <Route path="/timesheet"         element={<PlaceholderPage title="My Timesheet" />} />
         <Route path="/leave"             element={<LeavePage />} />
+        <Route path="/wish-list"         element={<WishListPage />} />
         <Route path="/billing"           element={<BillingPage />} />
         <Route path="/admin"             element={<AdminPage />} />
       </Route>

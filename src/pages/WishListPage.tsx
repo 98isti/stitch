@@ -1,0 +1,481 @@
+import { useState, useEffect, useCallback } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { useAuth } from '../context/AuthContext'
+import { useStaff } from '../context/StaffContext'
+import { getCategories, getSubcategories, getItems, getUnits, getAttributes } from '../lib/supply'
+import {
+  loadDraft, saveDraft, clearDraft, submitWishList,
+  getShopRequestItems, getRecentRequestItems,
+  buildDraftItem, buildCustomDraftItem,
+  type DraftItem, type WishListRequestItem,
+} from '../lib/wishlist'
+import type { SupplyCategory, SupplySubcategory, SupplyItem, SupplyVariant, SupplyUnit, SupplyAttribute } from '../types/supply'
+import WishListProductSheet from '../components/WishListProductSheet'
+import WishListCustomSheet from '../components/WishListCustomSheet'
+import {
+  ClipboardList, Search, Package, ChevronRight, Trash2, AlertTriangle,
+  CheckCircle, RotateCcw, Plus, Zap, Clock, ArrowLeft,
+} from 'lucide-react'
+
+type Tab = 'browse' | 'list' | 'requests'
+
+const ACTIVE_LOC_KEY = 'stitch_active_location'
+
+function getActiveLocation(): { id: string; name: string } | null {
+  try {
+    const raw = localStorage.getItem(ACTIVE_LOC_KEY)
+    return raw ? JSON.parse(raw) : null
+  } catch { return null }
+}
+
+export default function WishListPage() {
+  const navigate = useNavigate()
+  const { accountId } = useAuth()
+  const { staff } = useStaff()
+  const activeLoc = getActiveLocation()
+
+  const [tab, setTab] = useState<Tab>('browse')
+  // Catalogue data
+  const [categories, setCategories] = useState<SupplyCategory[]>([])
+  const [subcategories, setSubcategories] = useState<SupplySubcategory[]>([])
+  const [items, setItems] = useState<SupplyItem[]>([])
+  const [units, setUnits] = useState<SupplyUnit[]>([])
+  const [attributes, setAttributes] = useState<SupplyAttribute[]>([])
+  const [loading, setLoading] = useState(true)
+
+  // Browse state
+  const [selectedCat, setSelectedCat] = useState<SupplyCategory | null>(null)
+  const [selectedSubCat, setSelectedSubCat] = useState<SupplySubcategory | null>(null)
+  const [search, setSearch] = useState('')
+  const [selectedItem, setSelectedItem] = useState<SupplyItem | null>(null)
+  const [showCustom, setShowCustom] = useState(false)
+
+  // Draft
+  const [draft, setDraft] = useState<DraftItem[]>([])
+
+  // Shop requests & recent
+  const [requests, setRequests] = useState<WishListRequestItem[]>([])
+  const [recent, setRecent] = useState<WishListRequestItem[]>([])
+  const [requestsLoading, setRequestsLoading] = useState(false)
+
+  // Submission
+  const [submitting, setSubmitting] = useState(false)
+  const [submitted, setSubmitted] = useState(false)
+  const [submitError, setSubmitError] = useState('')
+
+  // Load catalogue
+  useEffect(() => {
+    if (!accountId) return
+    Promise.all([
+      getCategories(accountId), getSubcategories(accountId),
+      getItems(accountId), getUnits(accountId), getAttributes(accountId),
+    ]).then(([cats, subs, its, uns, attrs]) => {
+      setCategories(cats.filter(c => c.isActive))
+      setSubcategories(subs.filter(s => s.isActive))
+      setAttributes(attrs.filter(a => a.isActive))
+      setUnits(uns.filter(u => u.isActive))
+      // Filter items to those available at this location
+      const locId = activeLoc?.id ?? ''
+      setItems(its.filter(i => i.isActive && (i.availableAtAll || (i.restrictedToLocationIds ?? []).includes(locId))))
+    }).finally(() => setLoading(false))
+  }, [accountId])
+
+  // Load draft from localStorage
+  useEffect(() => {
+    if (accountId && activeLoc?.id) {
+      setDraft(loadDraft(accountId, activeLoc.id))
+    }
+  }, [accountId, activeLoc?.id])
+
+  // Load requests & recent when tab changes
+  useEffect(() => {
+    if (tab !== 'requests' || !accountId || !activeLoc?.id) return
+    setRequestsLoading(true)
+    Promise.all([
+      getShopRequestItems(accountId, activeLoc.id),
+      getRecentRequestItems(accountId, activeLoc.id),
+    ]).then(([reqs, rec]) => { setRequests(reqs); setRecent(rec) }).finally(() => setRequestsLoading(false))
+  }, [tab, accountId, activeLoc?.id])
+
+  // Persist draft on change
+  const updateDraft = useCallback((items: DraftItem[]) => {
+    setDraft(items)
+    if (accountId && activeLoc?.id) saveDraft(accountId, activeLoc.id, items)
+  }, [accountId, activeLoc?.id])
+
+  // Items for current browse context
+  const visibleItems = items.filter(i => {
+    if (search.trim()) return i.name.toLowerCase().includes(search.toLowerCase())
+    if (selectedSubCat) return i.categoryId === selectedCat?.id && i.subCategoryId === selectedSubCat.id
+    if (selectedCat) return i.categoryId === selectedCat.id
+    return false
+  })
+
+  const subCatsForCat = (catId: string) => subcategories.filter(s => s.categoryId === catId)
+
+  async function addToDraft(item: SupplyItem, variant: SupplyVariant | null, quantity: number, notes?: string) {
+    const unit = units.find(u => u.id === (variant?.unitId ?? item.unitId)) ?? units[0]
+    if (!unit) return
+    const draftItem = buildDraftItem(item, variant, unit, attributes, quantity, notes)
+    updateDraft([...draft, draftItem])
+    setSelectedItem(null)
+    setTab('list')
+  }
+
+  async function addCustomToDraft(name: string, quantity: number, notes?: string, photoDataUrl?: string) {
+    const draftItem = buildCustomDraftItem(name, quantity, notes, photoDataUrl)
+    updateDraft([...draft, draftItem])
+    setShowCustom(false)
+    setTab('list')
+  }
+
+  async function handleSubmit() {
+    if (!accountId || !activeLoc || !staff || draft.length === 0) return
+    setSubmitting(true)
+    setSubmitError('')
+    try {
+      await submitWishList({
+        accountId,
+        locationId: activeLoc.id,
+        locationName: activeLoc.name,
+        employeeId: staff.id,
+        employeeName: staff.name,
+        items: draft,
+      })
+      clearDraft(accountId, activeLoc.id)
+      setDraft([])
+      setSubmitted(true)
+    } catch (e) {
+      setSubmitError('Submission failed. Your list is saved — please try again.')
+    }
+    setSubmitting(false)
+  }
+
+  if (loading) return <div className="flex items-center justify-center h-screen text-sm text-gray-400">Loading…</div>
+
+  if (submitted) {
+    return (
+      <div className="flex flex-col items-center justify-center h-screen bg-gray-50 px-8 text-center">
+        <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mb-5">
+          <CheckCircle size={32} className="text-green-500" />
+        </div>
+        <h2 className="text-xl font-bold text-gray-900 mb-2">Request Submitted!</h2>
+        <p className="text-sm text-gray-500 mb-8">Your wish list has been sent to management.</p>
+        <button onClick={() => { setSubmitted(false); setTab('browse') }}
+          className="bg-navy text-white px-8 py-3 rounded-xl font-semibold text-sm">
+          Done
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50 flex flex-col">
+      {/* Header */}
+      <div className="bg-white border-b border-gray-200 px-5 pt-14 pb-0 flex-shrink-0">
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-3">
+            <button onClick={() => navigate(-1)} className="text-gray-400 p-1"><ArrowLeft size={20} /></button>
+            <div>
+              <h1 className="text-lg font-bold text-gray-900">Wish List</h1>
+              {activeLoc && <p className="text-xs text-gray-400">{activeLoc.name}</p>}
+            </div>
+          </div>
+          {draft.length > 0 && (
+            <div className="bg-navy text-white text-xs font-bold px-2.5 py-1 rounded-full">{draft.length}</div>
+          )}
+        </div>
+        {/* Tabs */}
+        <div className="flex">
+          {(['browse', 'list', 'requests'] as Tab[]).map(t => (
+            <button key={t} onClick={() => setTab(t)}
+              className={`flex-1 py-3 text-sm font-semibold capitalize border-b-2 transition-colors ${tab === t ? 'border-navy text-navy' : 'border-transparent text-gray-400'}`}>
+              {t === 'list' ? `My List${draft.length ? ` (${draft.length})` : ''}` : t === 'requests' ? 'Shop' : 'Browse'}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* ─── BROWSE TAB ─── */}
+      {tab === 'browse' && (
+        <div className="flex-1 overflow-y-auto">
+          {/* Search */}
+          <div className="px-5 pt-4">
+            <div className="relative mb-4">
+              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+              <input value={search} onChange={e => setSearch(e.target.value)}
+                placeholder="Search supplies…"
+                className="w-full pl-9 pr-4 py-2.5 bg-gray-100 rounded-xl text-sm outline-none focus:ring-2 focus:ring-navy/20" />
+            </div>
+
+            {/* Can't find / custom */}
+            <button onClick={() => setShowCustom(true)}
+              className="w-full flex items-center gap-3 bg-white border border-dashed border-gray-300 rounded-2xl px-4 py-3 mb-4 text-sm text-gray-500 hover:border-navy hover:text-navy transition">
+              <Plus size={16} />
+              Can't find what you need? Add custom request
+            </button>
+          </div>
+
+          {/* Search results */}
+          {search.trim() ? (
+            <div className="px-5 pb-10 space-y-2">
+              <p className="text-xs text-gray-400 mb-2">{visibleItems.length} result{visibleItems.length !== 1 ? 's' : ''}</p>
+              {visibleItems.map(item => (
+                <button key={item.id} onClick={() => setSelectedItem(item)}
+                  className="w-full bg-white rounded-2xl border border-gray-200 shadow-sm flex items-center gap-3 px-4 py-3 text-left">
+                  {item.imageUrl
+                    ? <img src={item.imageUrl} className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
+                    : <div className="w-10 h-10 rounded-lg bg-gray-100 flex items-center justify-center flex-shrink-0"><Package size={16} className="text-gray-300" /></div>}
+                  <p className="flex-1 text-sm font-semibold text-gray-900 truncate">{item.name}</p>
+                  <ChevronRight size={16} className="text-gray-300 flex-shrink-0" />
+                </button>
+              ))}
+              {visibleItems.length === 0 && (
+                <p className="text-sm text-gray-400 text-center py-8">Nothing found. Try a custom request above.</p>
+              )}
+            </div>
+          ) : selectedCat ? (
+            /* Products within selected category */
+            <div className="px-5 pb-10">
+              <div className="flex items-center gap-2 mb-4">
+                <button onClick={() => { setSelectedCat(null); setSelectedSubCat(null) }} className="text-sm text-navy flex items-center gap-1">
+                  <ArrowLeft size={14} /> Categories
+                </button>
+                <span className="text-gray-300">/</span>
+                <span className="text-sm text-gray-700">{selectedCat.name}</span>
+              </div>
+              {/* Subcategory pills */}
+              {subCatsForCat(selectedCat.id).length > 0 && (
+                <div className="flex gap-2 overflow-x-auto pb-2 mb-3">
+                  <button onClick={() => setSelectedSubCat(null)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold flex-shrink-0 ${!selectedSubCat ? 'bg-navy text-white' : 'bg-gray-100 text-gray-600'}`}>
+                    All
+                  </button>
+                  {subCatsForCat(selectedCat.id).map(sub => (
+                    <button key={sub.id} onClick={() => setSelectedSubCat(sub.id === selectedSubCat?.id ? null : sub)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-semibold flex-shrink-0 ${selectedSubCat?.id === sub.id ? 'bg-navy text-white' : 'bg-gray-100 text-gray-600'}`}>
+                      {sub.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="space-y-2">
+                {visibleItems.map(item => (
+                  <button key={item.id} onClick={() => setSelectedItem(item)}
+                    className="w-full bg-white rounded-2xl border border-gray-200 shadow-sm flex items-center gap-3 px-4 py-3 text-left">
+                    {item.imageUrl
+                      ? <img src={item.imageUrl} className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
+                      : <div className="w-10 h-10 rounded-lg bg-gray-100 flex items-center justify-center flex-shrink-0"><Package size={16} className="text-gray-300" /></div>}
+                    <p className="flex-1 text-sm font-semibold text-gray-900 truncate">{item.name}</p>
+                    <ChevronRight size={16} className="text-gray-300 flex-shrink-0" />
+                  </button>
+                ))}
+                {visibleItems.length === 0 && <p className="text-sm text-gray-400 text-center py-8">No products in this category.</p>}
+              </div>
+            </div>
+          ) : (
+            /* Category grid */
+            <div className="px-5 pb-10">
+              <p className="text-xs text-gray-400 uppercase tracking-wide mb-3 font-semibold">Categories</p>
+              <div className="grid grid-cols-2 gap-3">
+                {categories.map(cat => {
+                  const count = items.filter(i => i.categoryId === cat.id).length
+                  return (
+                    <button key={cat.id} onClick={() => { setSelectedCat(cat); setSelectedSubCat(null) }}
+                      className="bg-white rounded-2xl border border-gray-200 shadow-sm p-4 text-left hover:shadow-md transition">
+                      <div className="text-2xl mb-2">{cat.iconEmoji || '📦'}</div>
+                      <p className="font-semibold text-sm text-gray-900">{cat.name}</p>
+                      <p className="text-xs text-gray-400 mt-0.5">{count} product{count !== 1 ? 's' : ''}</p>
+                    </button>
+                  )
+                })}
+              </div>
+              {categories.length === 0 && <p className="text-sm text-gray-400 text-center py-16">No supplies available yet.</p>}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ─── MY LIST TAB ─── */}
+      {tab === 'list' && (
+        <div className="flex-1 overflow-y-auto px-5 py-5">
+          {draft.length === 0 ? (
+            <div className="text-center py-16">
+              <ClipboardList size={40} className="mx-auto mb-3 text-gray-200" />
+              <p className="text-sm text-gray-400 mb-4">Your wish list is empty.</p>
+              <button onClick={() => setTab('browse')} className="bg-navy text-white px-6 py-2.5 rounded-xl text-sm font-semibold">Browse supplies</button>
+            </div>
+          ) : (
+            <>
+              <div className="space-y-3 mb-5">
+                {draft.map(item => (
+                  <div key={item.draftId} className="bg-white rounded-2xl border border-gray-200 shadow-sm p-4">
+                    <div className="flex items-start gap-3">
+                      {item.snapshot.imageUrl
+                        ? <img src={item.snapshot.imageUrl} className="w-12 h-12 rounded-xl object-cover flex-shrink-0" />
+                        : <div className="w-12 h-12 rounded-xl bg-gray-100 flex items-center justify-center flex-shrink-0"><Package size={18} className="text-gray-300" /></div>}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-semibold text-sm text-gray-900 truncate">{item.snapshot.displayName}</p>
+                            {item.isCustom && <span className="text-xs bg-orange-100 text-orange-600 px-1.5 py-0.5 rounded-full">Custom</span>}
+                          </div>
+                          <div className="flex items-center gap-1 flex-shrink-0">
+                            <button onClick={() => {
+                              const updated = draft.map(d => d.draftId === item.draftId ? { ...d, isUrgent: !d.isUrgent } : d)
+                              updateDraft(updated)
+                            }} className={`p-1.5 rounded-lg ${item.isUrgent ? 'bg-orange-100' : 'hover:bg-gray-100'}`} title="Mark urgent">
+                              <Zap size={14} className={item.isUrgent ? 'text-orange-500 fill-orange-500' : 'text-gray-300'} />
+                            </button>
+                            <button onClick={() => updateDraft(draft.filter(d => d.draftId !== item.draftId))}
+                              className="p-1.5 hover:bg-gray-100 rounded-lg" title="Remove">
+                              <Trash2 size={14} className="text-gray-300" />
+                            </button>
+                          </div>
+                        </div>
+                        {/* Attribute labels */}
+                        {item.snapshot.attributeLabels && Object.keys(item.snapshot.attributeLabels).length > 0 && (
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {Object.entries(item.snapshot.attributeLabels).map(([k, v]) => (
+                              <span key={k} className="text-xs text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">{v}</span>
+                            ))}
+                          </div>
+                        )}
+                        {/* Quantity */}
+                        <div className="flex items-center gap-2 mt-2">
+                          <div className="flex items-center border border-gray-200 rounded-xl overflow-hidden">
+                            <button onClick={() => {
+                              const updated = draft.map(d => d.draftId === item.draftId ? { ...d, quantity: Math.max(1, d.quantity - 1) } : d)
+                              updateDraft(updated)
+                            }} className="px-3 py-1.5 text-gray-400 hover:bg-gray-50 font-bold text-lg leading-none">−</button>
+                            <span className="px-3 text-sm font-semibold text-gray-900">{item.quantity}</span>
+                            <button onClick={() => {
+                              const updated = draft.map(d => d.draftId === item.draftId ? { ...d, quantity: d.quantity + 1 } : d)
+                              updateDraft(updated)
+                            }} className="px-3 py-1.5 text-gray-400 hover:bg-gray-50 font-bold text-lg leading-none">+</button>
+                          </div>
+                          <span className="text-xs text-gray-400">{item.snapshot.unitName}</span>
+                          {item.snapshot.packSize && <span className="text-xs text-gray-400">({item.snapshot.packSize}/pack)</span>}
+                        </div>
+                        {/* Notes */}
+                        <input value={item.notes ?? ''} onChange={e => {
+                          const updated = draft.map(d => d.draftId === item.draftId ? { ...d, notes: e.target.value } : d)
+                          updateDraft(updated)
+                        }} placeholder="Add a note…"
+                          className="mt-2 w-full text-xs text-gray-500 bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1.5 outline-none focus:ring-1 focus:ring-navy/20" />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {submitError && (
+                <div className="flex items-center gap-2 text-sm text-red-500 bg-red-50 border border-red-200 rounded-xl p-3 mb-4">
+                  <AlertTriangle size={16} /> {submitError}
+                </div>
+              )}
+
+              <button onClick={handleSubmit} disabled={submitting || draft.length === 0}
+                className="w-full bg-navy text-white py-4 rounded-2xl font-bold text-base disabled:opacity-40 shadow-lg shadow-navy/20">
+                {submitting ? 'Submitting…' : `Submit ${draft.length} item${draft.length !== 1 ? 's' : ''} →`}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* ─── SHOP REQUESTS TAB ─── */}
+      {tab === 'requests' && (
+        <div className="flex-1 overflow-y-auto px-5 py-5">
+          {requestsLoading ? (
+            <p className="text-sm text-gray-400 text-center py-16">Loading…</p>
+          ) : (
+            <>
+              {/* Quick reorder */}
+              {recent.length > 0 && (
+                <div className="mb-5">
+                  <div className="flex items-center gap-2 mb-3">
+                    <RotateCcw size={14} className="text-gray-400" />
+                    <p className="text-xs text-gray-400 uppercase tracking-wide font-semibold">Recently Requested</p>
+                  </div>
+                  <div className="flex gap-2 overflow-x-auto pb-2">
+                    {recent.slice(0, 10).filter((r, i, arr) =>
+                      arr.findIndex(x => x.variantId === r.variantId && x.itemId === r.itemId) === i
+                    ).map(r => {
+                      const catalogueItem = r.itemId ? items.find(i => i.id === r.itemId) : null
+                      const isAvailable = !catalogueItem ? false :
+                        (catalogueItem.isActive && (catalogueItem.availableAtAll || (catalogueItem.restrictedToLocationIds ?? []).includes(activeLoc?.id ?? '')))
+                      if (!isAvailable) return null
+                      return (
+                        <button key={r.id} onClick={() => {
+                          const item = items.find(i => i.id === r.itemId)
+                          if (item) setSelectedItem(item)
+                        }} className="flex-shrink-0 bg-white border border-gray-200 rounded-2xl px-3 py-2.5 text-left shadow-sm max-w-[150px]">
+                          <p className="text-xs font-semibold text-gray-900 truncate">{r.snapshot.displayName}</p>
+                          <p className="text-xs text-gray-400 mt-0.5">{r.quantity} {r.snapshot.unitName}</p>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Request history */}
+              <div className="flex items-center gap-2 mb-3">
+                <Clock size={14} className="text-gray-400" />
+                <p className="text-xs text-gray-400 uppercase tracking-wide font-semibold">All Requests</p>
+              </div>
+              <div className="space-y-2">
+                {requests.map(r => (
+                  <div key={r.id} className="bg-white rounded-2xl border border-gray-200 shadow-sm px-4 py-3">
+                    <div className="flex items-start gap-3">
+                      {r.snapshot.imageUrl
+                        ? <img src={r.snapshot.imageUrl} className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
+                        : <div className="w-10 h-10 rounded-lg bg-gray-100 flex items-center justify-center flex-shrink-0"><Package size={16} className="text-gray-300" /></div>}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="text-sm font-semibold text-gray-900 truncate">{r.snapshot.displayName}</p>
+                          <span className="text-xs bg-blue-100 text-blue-600 px-2 py-0.5 rounded-full flex-shrink-0 capitalize">{r.status}</span>
+                        </div>
+                        <p className="text-xs text-gray-500 mt-0.5">{r.quantity} {r.snapshot.unitName} · by {r.submittedByName}</p>
+                        <p className="text-xs text-gray-400 mt-0.5">
+                          {r.submittedAt?.toDate ? new Date(r.submittedAt.toDate()).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }) : '—'}
+                          {r.isUrgent && <span className="ml-2 text-orange-500">⚡ Urgent</span>}
+                        </p>
+                        {r.notes && <p className="text-xs text-gray-400 italic mt-0.5">"{r.notes}"</p>}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+                {requests.length === 0 && (
+                  <p className="text-sm text-gray-400 text-center py-16">No requests from this shop yet.</p>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Product selection sheet */}
+      {selectedItem && accountId && activeLoc && (
+        <WishListProductSheet
+          accountId={accountId}
+          item={selectedItem}
+          attributes={attributes}
+          units={units}
+          locationId={activeLoc.id}
+          onAdd={addToDraft}
+          onClose={() => setSelectedItem(null)}
+        />
+      )}
+
+      {/* Custom request sheet */}
+      {showCustom && (
+        <WishListCustomSheet
+          onAdd={addCustomToDraft}
+          onClose={() => setShowCustom(false)}
+        />
+      )}
+    </div>
+  )
+}
