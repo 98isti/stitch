@@ -124,10 +124,9 @@ export async function getManagementNotifications(
   const snap = await getDocs(query(
     notifCol(accountId),
     where('recipientType', '==', 'management'),
-    orderBy('createdAt', 'desc'),
     limit(limitN),
   ))
-  return snap.docs.map(d => ({ id: d.id, ...d.data() } as StitchNotification))
+  return snap.docs.map(d => ({ id: d.id, ...d.data() } as StitchNotification)).sort((a,b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0))
 }
 
 // Location: query location notifications for a specific shop
@@ -140,10 +139,9 @@ export async function getLocationNotifications(
     notifCol(accountId),
     where('recipientType', '==', 'location'),
     where('recipientLocationId', '==', locationId),
-    orderBy('createdAt', 'desc'),
     limit(limitN),
   ))
-  return snap.docs.map(d => ({ id: d.id, ...d.data() } as StitchNotification))
+  return snap.docs.map(d => ({ id: d.id, ...d.data() } as StitchNotification)).sort((a,b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0))
 }
 
 // Employee: query private notifications for a specific employee
@@ -156,10 +154,9 @@ export async function getEmployeeNotifications(
     notifCol(accountId),
     where('recipientType', '==', 'employee'),
     where('recipientEmployeeId', '==', employeeId),
-    orderBy('createdAt', 'desc'),
     limit(limitN),
   ))
-  return snap.docs.map(d => ({ id: d.id, ...d.data() } as StitchNotification))
+  return snap.docs.map(d => ({ id: d.id, ...d.data() } as StitchNotification)).sort((a,b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0))
 }
 
 // ─── Real-time listeners ───────────────────────────────────────────────────────
@@ -172,11 +169,10 @@ export function subscribeManagementNotifications(
   const q = query(
     notifCol(accountId),
     where('recipientType', '==', 'management'),
-    orderBy('createdAt', 'desc'),
     limit(limitN),
   )
   return onSnapshot(q, snap => {
-    callback(snap.docs.map(d => ({ id: d.id, ...d.data() } as StitchNotification)))
+    callback(snap.docs.map(d => ({ id: d.id, ...d.data() } as StitchNotification)).sort((a,b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0)))
   })
 }
 
@@ -190,11 +186,10 @@ export function subscribeLocationNotifications(
     notifCol(accountId),
     where('recipientType', '==', 'location'),
     where('recipientLocationId', '==', locationId),
-    orderBy('createdAt', 'desc'),
     limit(limitN),
   )
   return onSnapshot(q, snap => {
-    callback(snap.docs.map(d => ({ id: d.id, ...d.data() } as StitchNotification)))
+    callback(snap.docs.map(d => ({ id: d.id, ...d.data() } as StitchNotification)).sort((a,b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0)))
   })
 }
 
@@ -208,11 +203,10 @@ export function subscribeEmployeeNotifications(
     notifCol(accountId),
     where('recipientType', '==', 'employee'),
     where('recipientEmployeeId', '==', employeeId),
-    orderBy('createdAt', 'desc'),
     limit(limitN),
   )
   return onSnapshot(q, snap => {
-    callback(snap.docs.map(d => ({ id: d.id, ...d.data() } as StitchNotification)))
+    callback(snap.docs.map(d => ({ id: d.id, ...d.data() } as StitchNotification)).sort((a,b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0)))
   })
 }
 
