@@ -90,12 +90,12 @@ export default function WishListPage() {
     }).finally(() => setLoading(false))
   }, [accountId])
 
-  // Load draft from localStorage
+  // Load draft from localStorage (use '' as key when no location)
   useEffect(() => {
-    if (accountId && activeLoc?.id) {
-      setDraft(loadDraft(accountId, activeLoc.id))
+    if (accountId) {
+      setDraft(loadDraft(accountId, activeLoc?.id ?? ''))
     }
-  }, [accountId, activeLoc?.id])
+  }, [accountId])
 
   // Load requests & recent when tab changes
   useEffect(() => {
@@ -110,8 +110,8 @@ export default function WishListPage() {
   // Persist draft on change
   const updateDraft = useCallback((items: DraftItem[]) => {
     setDraft(items)
-    if (accountId && effectiveLoc?.id) saveDraft(accountId, effectiveLoc.id, items)
-  }, [accountId, effectiveLoc?.id])
+    if (accountId) saveDraft(accountId, activeLoc?.id ?? '', items)
+  }, [accountId, activeLoc?.id])
 
   // Items for current browse context
   const visibleItems = items.filter(i => {
@@ -140,8 +140,15 @@ export default function WishListPage() {
   }
 
   async function handleSubmit() {
-    if (!accountId || !effectiveLoc || draft.length === 0) return
-    if (!effectiveLoc) { setShowLocPicker(true); return }
+    if (!accountId || draft.length === 0) return
+    if (!effectiveLoc) {
+      if (allLocations.length === 0 && accountId) {
+        getDocs(query(collection(db, 'accounts', accountId, 'locations'), orderBy('name')))
+          .then(snap => setAllLocations(snap.docs.map(d => ({ id: d.id, name: (d.data() as any).name }))))
+      }
+      setShowLocPicker(true)
+      return
+    }
     setSubmitting(true)
     setSubmitError('')
     try {
@@ -153,7 +160,7 @@ export default function WishListPage() {
         employeeName: staff.name,
         items: draft,
       })
-      clearDraft(accountId, effectiveLoc.id)
+      clearDraft(accountId, activeLoc?.id ?? '')
       setDraft([])
       setSubmitted(true)
       // Notify management of new wish list submission
