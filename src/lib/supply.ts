@@ -24,9 +24,9 @@ export function slugify(str: string): string {
 export async function getUnits(accountId: string): Promise<SupplyUnit[]> {
   const snap = await getDocs(query(
     collection(db, SUPPLY_PATHS.units(accountId)),
-    orderBy('sortOrder'), orderBy('name')
+    orderBy('sortOrder')
   ))
-  return snap.docs.map(d => ({ id: d.id, ...d.data() } as SupplyUnit))
+  return snap.docs.map(d => ({ id: d.id, ...d.data() } as SupplyUnit)).sort((a,b) => a.name.localeCompare(b.name))
 }
 
 export async function saveUnit(accountId: string, data: Partial<SupplyUnit>, id?: string): Promise<string> {
@@ -48,9 +48,9 @@ export async function toggleUnit(accountId: string, id: string, isActive: boolea
 export async function getAttributes(accountId: string): Promise<SupplyAttribute[]> {
   const snap = await getDocs(query(
     collection(db, SUPPLY_PATHS.attributes(accountId)),
-    orderBy('sortOrder'), orderBy('name')
+    orderBy('sortOrder')
   ))
-  return snap.docs.map(d => ({ id: d.id, ...d.data() } as SupplyAttribute))
+  return snap.docs.map(d => ({ id: d.id, ...d.data() } as SupplyAttribute)).sort((a,b) => a.name.localeCompare(b.name))
 }
 
 export async function saveAttribute(
@@ -80,9 +80,9 @@ export async function toggleAttribute(accountId: string, id: string, isActive: b
 export async function getCategories(accountId: string): Promise<SupplyCategory[]> {
   const snap = await getDocs(query(
     collection(db, SUPPLY_PATHS.categories(accountId)),
-    orderBy('sortOrder'), orderBy('name')
+    orderBy('sortOrder')
   ))
-  return snap.docs.map(d => ({ id: d.id, ...d.data() } as SupplyCategory))
+  return snap.docs.map(d => ({ id: d.id, ...d.data() } as SupplyCategory)).sort((a,b) => a.name.localeCompare(b.name))
 }
 
 export async function saveCategory(accountId: string, data: Partial<SupplyCategory>, id?: string): Promise<string> {

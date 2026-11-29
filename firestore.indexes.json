@@ -75,6 +75,20 @@
       ]
     },
     {
+      "collectionGroup": "supplyCategories",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "sortOrder",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "name",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "supplyItems",
       "queryScope": "COLLECTION",
       "fields": [
