@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-
+import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import {
   getAllRequestItems, getDashboardCounts, getPurchasingList, bulkApprove, bulkHold,
@@ -28,6 +28,7 @@ function formatDate(ts: any) {
 }
 
 export default function ShopRequestsPage() {
+  const navigate = useNavigate()
   const { accountId, user } = useAuth()
 
   const [view, setView] = useState<View>('all')
@@ -127,6 +128,7 @@ export default function ShopRequestsPage() {
       <div className="bg-white border-b border-gray-200 px-5 pt-14 pb-4 flex-shrink-0">
         <div className="flex items-center justify-between mb-4">
           <div>
+            <button onClick={() => navigate('/mgmt-more')} className="text-sm text-navy mb-1">← More</button>
             <h1 className="text-xl font-bold text-gray-900">Shop Requests</h1>
             <p className="text-xs text-gray-400 mt-0.5">Supply requests from all locations</p>
           </div>

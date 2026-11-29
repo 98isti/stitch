@@ -34,6 +34,7 @@ export default function SupplyCataloguePage() {
     <div className="min-h-screen bg-gray-50">
       {/* Header */}
       <div className="bg-white border-b border-gray-200 px-5 pt-14 pb-4">
+        <button onClick={() => navigate('/mgmt-more')} className="text-sm text-navy mb-3">← More</button>
         <div className="flex items-center justify-between mb-4">
           <div>
             <h1 className="text-xl font-bold text-gray-900">Supply Catalogue</h1>
