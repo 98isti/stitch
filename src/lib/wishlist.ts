@@ -3,7 +3,7 @@
 
 import {
   collection, doc, addDoc, getDocs, query, where, orderBy,
-  serverTimestamp, writeBatch, limit,
+  serverTimestamp, writeBatch, limit, Timestamp,
 } from 'firebase/firestore'
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage'
 import { db, storage } from './firebase'
@@ -359,7 +359,7 @@ export async function applyManagementAction(
       status: action.status,
       by: currentUserId,
       byName: action.reviewedByName,
-      at: serverTimestamp(),
+      at: Timestamp.now(),  // serverTimestamp() not allowed inside arrays
       comment: action.comment,
     }
 
