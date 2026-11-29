@@ -49,7 +49,9 @@ export default function WishListProductSheet({
     })
   }) ?? null : null
 
-  const isComplete = !hasVariants || matchedVariant !== null
+  const noVariantsLoaded = hasVariants && variants.length === 0 && !loading
+  const allAttrsSelected = item.attributeIds.every(id => selectedAttrs[id] !== undefined && selectedAttrs[id] !== '')
+  const isComplete = !hasVariants || (noVariantsLoaded ? allAttrsSelected : matchedVariant !== null)
   const unit = units.find(u => u.id === (matchedVariant?.unitId ?? item.unitId)) ?? units[0]
   const allowDecimal = unit?.allowDecimal ?? false
 
@@ -58,6 +60,8 @@ export default function WishListProductSheet({
     if (!hasVariants) return []
     const attr = relevantAttrs.find(a => a.id === attrId)
     if (!attr) return []
+    // If no variants exist yet, all active options are available
+    if (variants.length === 0) return attr.options.filter(o => o.isActive).map(o => o.id)
     // Filter variants that match all OTHER selected attributes
     const otherAttrs = item.attributeIds.filter(id => id !== attrId)
     const compatibleVariants = variants.filter(v =>
