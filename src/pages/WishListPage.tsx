@@ -156,8 +156,8 @@ export default function WishListPage() {
         accountId,
         locationId: effectiveLoc.id,
         locationName: effectiveLoc.name,
-        employeeId: staff.id,
-        employeeName: staff.name,
+        employeeId: staff?.id ?? 'manager',
+        employeeName: staff?.name ?? 'Manager',
         items: draft,
       })
       clearDraft(accountId, activeLoc?.id ?? '')
