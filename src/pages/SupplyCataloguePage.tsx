@@ -31,9 +31,9 @@ export default function SupplyCataloguePage() {
     allItems.filter(i => i.categoryId === catId && i.isActive).length
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="h-full flex flex-col bg-gray-50 overflow-y-auto">
       {/* Header */}
-      <div className="bg-white border-b border-gray-200 px-5 pt-14 pb-4">
+      <div className="bg-white border-b border-gray-200 px-5 pt-14 pb-4 flex-shrink-0">
         <button onClick={() => navigate('/mgmt-more')} className="text-sm text-navy mb-3">← More</button>
         <div className="flex items-center justify-between mb-4">
           <div>
@@ -56,7 +56,7 @@ export default function SupplyCataloguePage() {
         </div>
       </div>
 
-      <div className="px-5 py-5">
+      <div className="flex-1 overflow-y-auto px-5 py-5">
         {loading ? (
           <div className="flex items-center justify-center h-48 text-gray-400 text-sm">Loading…</div>
         ) : search.trim().length >= 2 ? (

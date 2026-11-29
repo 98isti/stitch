@@ -183,7 +183,7 @@ export default function WishListPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col">
+    <div className="h-full bg-gray-50 flex flex-col">
       {/* Header */}
       <div className="bg-white border-b border-gray-200 px-5 pt-14 pb-0 flex-shrink-0">
         <div className="flex items-center justify-between mb-3">
