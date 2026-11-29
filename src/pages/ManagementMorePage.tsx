@@ -2,7 +2,7 @@ import { useNavigate } from 'react-router-dom'
 import { getAuth, signOut } from 'firebase/auth'
 import { DEVICE_MODE_KEY } from './DeviceSetupPage'
 import {
-  Users, Settings, Calendar, UserCircle,
+  Users, Settings, Calendar, UserCircle, Package,
   Ticket, CreditCard, LogOut, RefreshCw, TrendingUp, CalendarDays, UmbrellaOff, DollarSign, BarChart3, ClipboardList
 } from 'lucide-react'
 
@@ -34,6 +34,12 @@ const SECTIONS = [
       { label: 'Avg by Day',       icon: BarChart3,    path: '/mgmt-avg-by-day' },
       { label: 'Monthly Averages', icon: BarChart3,    path: '/mgmt-monthly-avg' },
       { label: 'OCR',              icon: BarChart3,    path: '/mgmt-ocr' },
+    ],
+  },
+  {
+    title: 'Catalogue',
+    items: [
+      { label: 'Supply Catalogue', icon: Package,     path: '/mgmt-supply' },
     ],
   },
   {

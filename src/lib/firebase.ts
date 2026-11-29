@@ -19,3 +19,6 @@ export const auth = getAuth(app)
 // IndexedDB causes hangs on iOS when WKWebView is killed/resumed by the OS.
 // Memory cache is fast enough on shop WiFi; data re-fetches on each app open.
 export const db = getFirestore(app)
+
+import { getStorage } from 'firebase/storage'
+export const storage = getStorage(app)

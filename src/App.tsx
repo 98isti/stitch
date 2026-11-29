@@ -47,6 +47,13 @@ import AvgSalesPage from './pages/AvgSalesPage'
 import AvgSalesByDayPage from './pages/AvgSalesByDayPage'
 import OCRPage from './pages/OCRPage'
 import MonthlyAveragesPage from './pages/MonthlyAveragesPage'
+import SupplyCataloguePage from './pages/SupplyCataloguePage'
+import SupplySettingsPage from './pages/SupplySettingsPage'
+import SupplyCategoriesPage from './pages/SupplyCategoriesPage'
+import SupplyAttributesPage from './pages/SupplyAttributesPage'
+import SupplyUnitsPage from './pages/SupplyUnitsPage'
+import SupplyItemsPage from './pages/SupplyItemsPage'
+import SupplyItemPage from './pages/SupplyItemPage'
 
 function AppRoutes() {
   const { user, loading, onboarded } = useAuth()
@@ -110,6 +117,13 @@ function AppRoutes() {
         <Route path="/mgmt-avg-by-day" element={<AvgSalesByDayPage />} />
         <Route path="/mgmt-ocr" element={<OCRPage />} />
         <Route path="/mgmt-monthly-avg" element={<MonthlyAveragesPage />} />
+        <Route path="/mgmt-supply" element={<SupplyCataloguePage />} />
+        <Route path="/mgmt-supply/settings" element={<SupplySettingsPage />} />
+        <Route path="/mgmt-supply/categories" element={<SupplyCategoriesPage />} />
+        <Route path="/mgmt-supply/attributes" element={<SupplyAttributesPage />} />
+        <Route path="/mgmt-supply/units" element={<SupplyUnitsPage />} />
+        <Route path="/mgmt-supply/items" element={<SupplyItemsPage />} />
+        <Route path="/mgmt-supply/items/:id" element={<SupplyItemPage />} />
       </Route>
 
       <Route element={user && onboarded ? <POSLayout /> : <Navigate to="/" />}>
