@@ -56,8 +56,8 @@ export default function SupplyCategoriesPage() {
   if (loading) return <div className="flex items-center justify-center h-screen text-sm text-gray-400">Loading…</div>
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="bg-white border-b border-gray-200 px-5 pt-14 pb-4">
+    <div className="h-full flex flex-col bg-gray-50">
+      <div className="bg-white border-b border-gray-200 px-5 pt-14 pb-4 flex-shrink-0">
         <button onClick={() => navigate('/mgmt-supply/settings')} className="text-sm text-navy mb-3">← Settings</button>
         <div className="flex items-center justify-between">
           <h1 className="text-xl font-bold text-gray-900">Categories</h1>
@@ -68,7 +68,7 @@ export default function SupplyCategoriesPage() {
         </div>
       </div>
 
-      <div className="px-5 py-5 space-y-3">
+      <div className="flex-1 overflow-y-auto px-5 py-5 space-y-3">
         {categories.map(cat => (
           <div key={cat.id} className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
             {/* Category row */}

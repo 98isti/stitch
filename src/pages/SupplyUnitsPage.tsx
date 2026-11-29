@@ -68,8 +68,8 @@ export default function SupplyUnitsPage() {
   if (loading) return <div className="flex items-center justify-center h-screen text-sm text-gray-400">Loading…</div>
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="bg-white border-b border-gray-200 px-5 pt-14 pb-4">
+    <div className="h-full flex flex-col bg-gray-50">
+      <div className="bg-white border-b border-gray-200 px-5 pt-14 pb-4 flex-shrink-0">
         <button onClick={() => navigate('/mgmt-supply/settings')} className="text-sm text-navy mb-3">← Settings</button>
         <div className="flex items-center justify-between">
           <div>
@@ -83,7 +83,7 @@ export default function SupplyUnitsPage() {
         </div>
       </div>
 
-      <div className="px-5 py-5 space-y-2">
+      <div className="flex-1 overflow-y-auto px-5 py-5 space-y-2">
         {units.length === 0 && (
           <div className="text-center py-10">
             <p className="text-sm text-gray-400 mb-4">No units configured yet.</p>

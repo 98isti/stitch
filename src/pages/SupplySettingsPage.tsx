@@ -9,12 +9,12 @@ export default function SupplySettingsPage() {
     { label: 'Quantity Units', icon: <Ruler size={18} />, desc: 'Configure quantity units (cones, packs, metres…)', path: '/mgmt-supply/units' },
   ]
   return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="bg-white border-b border-gray-200 px-5 pt-14 pb-4">
+    <div className="h-full flex flex-col bg-gray-50">
+      <div className="bg-white border-b border-gray-200 px-5 pt-14 pb-4 flex-shrink-0">
         <button onClick={() => navigate('/mgmt-supply')} className="text-sm text-navy mb-3">← Back</button>
         <h1 className="text-xl font-bold text-gray-900">Catalogue Settings</h1>
       </div>
-      <div className="px-5 py-5 space-y-3">
+      <div className="flex-1 overflow-y-auto px-5 py-5 space-y-3">
         {sections.map(s => (
           <button key={s.path} onClick={() => navigate(s.path)}
             className="w-full bg-white rounded-2xl border border-gray-200 px-4 py-4 flex items-center gap-4 shadow-sm hover:shadow-md transition text-left">

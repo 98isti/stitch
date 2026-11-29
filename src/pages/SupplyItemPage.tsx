@@ -129,7 +129,7 @@ export default function SupplyItemPage() {
   return (
     <div className="min-h-screen bg-gray-50 pb-24">
       {/* Header */}
-      <div className="bg-white border-b border-gray-200 px-5 pt-14 pb-4">
+      <div className="bg-white border-b border-gray-200 px-5 pt-14 pb-4 flex-shrink-0">
         <div className="flex items-center justify-between">
           <button onClick={() => navigate('/mgmt-supply/items')} className="text-sm text-navy">← Products</button>
           <div className="flex items-center gap-2">
@@ -143,7 +143,7 @@ export default function SupplyItemPage() {
         <h1 className="text-xl font-bold text-gray-900 mt-3">{isNew ? 'New Product' : form.name || 'Edit Product'}</h1>
       </div>
 
-      <div className="px-5 py-5 space-y-5">
+      <div className="flex-1 overflow-y-auto px-5 py-5 space-y-5">
         {/* Image */}
         <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5">
           <label className="text-xs text-gray-500 uppercase tracking-wide mb-3 block">Product Image</label>
