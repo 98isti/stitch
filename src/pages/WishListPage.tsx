@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useStaff } from '../context/StaffContext'
 import { getCategories, getSubcategories, getItems, getUnits, getAttributes } from '../lib/supply'
+import { db } from '../lib/firebase'
+import { collection, getDocs, orderBy, query } from 'firebase/firestore'
 import {
   loadDraft, saveDraft, clearDraft, submitWishList,
   getShopRequestItems, getRecentRequestItems,
@@ -65,6 +67,11 @@ export default function WishListPage() {
   const [submitting, setSubmitting] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const [submitError, setSubmitError] = useState('')
+  // Location picker (for managers with no active location)
+  const [allLocations, setAllLocations] = useState<{ id: string; name: string }[]>([])
+  const [showLocPicker, setShowLocPicker] = useState(false)
+  const [manualLoc, setManualLoc] = useState<{ id: string; name: string } | null>(null)
+  const effectiveLoc = activeLoc ?? manualLoc
 
   // Load catalogue
   useEffect(() => {
@@ -103,8 +110,8 @@ export default function WishListPage() {
   // Persist draft on change
   const updateDraft = useCallback((items: DraftItem[]) => {
     setDraft(items)
-    if (accountId && activeLoc?.id) saveDraft(accountId, activeLoc.id, items)
-  }, [accountId, activeLoc?.id])
+    if (accountId && effectiveLoc?.id) saveDraft(accountId, effectiveLoc.id, items)
+  }, [accountId, effectiveLoc?.id])
 
   // Items for current browse context
   const visibleItems = items.filter(i => {
@@ -133,19 +140,20 @@ export default function WishListPage() {
   }
 
   async function handleSubmit() {
-    if (!accountId || !activeLoc || !staff || draft.length === 0) return
+    if (!accountId || !effectiveLoc || draft.length === 0) return
+    if (!effectiveLoc) { setShowLocPicker(true); return }
     setSubmitting(true)
     setSubmitError('')
     try {
       await submitWishList({
         accountId,
-        locationId: activeLoc.id,
-        locationName: activeLoc.name,
+        locationId: effectiveLoc.id,
+        locationName: effectiveLoc.name,
         employeeId: staff.id,
         employeeName: staff.name,
         items: draft,
       })
-      clearDraft(accountId, activeLoc.id)
+      clearDraft(accountId, effectiveLoc.id)
       setDraft([])
       setSubmitted(true)
       // Notify management of new wish list submission
@@ -153,10 +161,10 @@ export default function WishListPage() {
       await notifyManagement(
         accountId,
         hasUrgent ? 'wish_list_urgent' : 'wish_list_submitted',
-        hasUrgent ? `⚡ Urgent request from ${activeLoc.name}` : `New wish list from ${activeLoc.name}`,
+        hasUrgent ? `⚡ Urgent request from ${effectiveLoc.name}` : `New wish list from ${effectiveLoc.name}`,
         `${staff?.name ?? 'Staff'} submitted a wish list with ${draft.length} item${draft.length !== 1 ? 's' : ''}${hasUrgent ? ' (includes urgent items)' : ''}.`,
-        'wish_list_submit_' + accountId + '_' + activeLoc.id + '_' + Date.now(),
-        { locationId: activeLoc.id, locationName: activeLoc.name, priority: hasUrgent ? 'urgent' : 'normal' }
+        'wish_list_submit_' + accountId + '_' + effectiveLoc.id + '_' + Date.now(),
+        { locationId: effectiveLoc.id, locationName: effectiveLoc.name, priority: hasUrgent ? 'urgent' : 'normal' }
       ).catch(() => {})  // non-blocking — don't fail the submit if notification fails
     } catch (e) {
       setSubmitError('Submission failed. Your list is saved — please try again.')
@@ -388,7 +396,7 @@ export default function WishListPage() {
                 </div>
               )}
 
-              <button onClick={handleSubmit} disabled={submitting || draft.length === 0 || !activeLoc}
+              <button onClick={handleSubmit} disabled={submitting || draft.length === 0}
                 className="w-full bg-navy text-white py-4 rounded-2xl font-bold text-base disabled:opacity-40 shadow-lg shadow-navy/20">
                 {submitting ? 'Submitting…' : `Submit ${draft.length} item${draft.length !== 1 ? 's' : ''} →`}
               </button>
@@ -512,6 +520,26 @@ export default function WishListPage() {
           onAdd={addCustomToDraft}
           onClose={() => setShowCustom(false)}
         />
+      )}
+
+      {/* Location picker (manager mode — no active location) */}
+      {showLocPicker && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40" onClick={() => setShowLocPicker(false)}>
+          <div className="bg-white rounded-t-3xl w-full max-w-lg p-6 pb-10" onClick={e => e.stopPropagation()}>
+            <div className="w-10 h-1 bg-gray-200 rounded-full mx-auto mb-5" />
+            <h2 className="text-base font-bold text-gray-900 mb-1">Select Location</h2>
+            <p className="text-sm text-gray-400 mb-5">Which shop is this request for?</p>
+            <div className="space-y-2">
+              {allLocations.map(loc => (
+                <button key={loc.id} onClick={() => { setManualLoc(loc); setShowLocPicker(false); setTimeout(handleSubmit, 50) }}
+                  className="w-full text-left px-4 py-3 rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 font-semibold text-sm text-gray-900">
+                  {loc.name}
+                </button>
+              ))}
+              {allLocations.length === 0 && <p className="text-sm text-gray-400 text-center py-4">Loading…</p>}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )
