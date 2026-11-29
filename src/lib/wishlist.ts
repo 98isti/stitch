@@ -216,14 +216,19 @@ export async function submitWishList(payload: SubmitPayload): Promise<string> {
       }
 
       const { draftId: _d, customPhotoFile: _f, customPhotoDataUrl: _p, ...rest } = draftItem
+      // Strip undefined — Firestore rejects undefined field values
+      const clean = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined))
+      if (clean.snapshot && typeof clean.snapshot === 'object') {
+        clean.snapshot = Object.fromEntries(Object.entries(clean.snapshot as object).filter(([, v]) => v !== undefined)) as any
+      }
       const itemDoc = doc(itemCol)
       batch.set(itemDoc, {
-        ...rest,
+        ...clean,
         requestId,
         accountId,
         locationId,
-        customPhotoUrl,
-        customPhotoPath,
+        ...(customPhotoUrl !== undefined && { customPhotoUrl }),
+        ...(customPhotoPath !== undefined && { customPhotoPath }),
         status: 'requested',
         submittedAt: now,
         submittedById: employeeId,
