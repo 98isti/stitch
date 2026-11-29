@@ -388,7 +388,7 @@ export default function WishListPage() {
                 </div>
               )}
 
-              <button onClick={handleSubmit} disabled={submitting || draft.length === 0}
+              <button onClick={handleSubmit} disabled={submitting || draft.length === 0 || !activeLoc}
                 className="w-full bg-navy text-white py-4 rounded-2xl font-bold text-base disabled:opacity-40 shadow-lg shadow-navy/20">
                 {submitting ? 'Submitting…' : `Submit ${draft.length} item${draft.length !== 1 ? 's' : ''} →`}
               </button>
@@ -475,13 +475,13 @@ export default function WishListPage() {
       )}
 
       {/* Product selection sheet */}
-      {selectedItem && accountId && activeLoc && (
+      {selectedItem && accountId && (
         <WishListProductSheet
           accountId={accountId}
           item={selectedItem}
           attributes={attributes}
           units={units}
-          locationId={activeLoc.id}
+          locationId={activeLoc?.id ?? ''}
           onAdd={addToDraft}
           onClose={() => setSelectedItem(null)}
         />
