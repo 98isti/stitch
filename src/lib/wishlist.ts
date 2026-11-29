@@ -227,6 +227,7 @@ export async function submitWishList(payload: SubmitPayload): Promise<string> {
         requestId,
         accountId,
         locationId,
+        locationName,
         ...(customPhotoUrl !== undefined && { customPhotoUrl }),
         ...(customPhotoPath !== undefined && { customPhotoPath }),
         status: 'requested',
@@ -426,13 +427,12 @@ export async function getAllRequestItems(
 ): Promise<WishListRequestItem[]> {
   let q = query(
     collection(db, `accounts/${accountId}/supplyRequestItems`),
-    where('accountId', '==', accountId),
     orderBy('submittedAt', 'desc'),
     limit(limitN),
   )
-  if (filters.status) q = query(collection(db, `accounts/${accountId}/supplyRequestItems`), where('accountId', '==', accountId), where('status', '==', filters.status), orderBy('submittedAt', 'desc'), limit(limitN))
-  if (filters.locationId) q = query(collection(db, `accounts/${accountId}/supplyRequestItems`), where('accountId', '==', accountId), where('locationId', '==', filters.locationId), orderBy('submittedAt', 'desc'), limit(limitN))
-  if (filters.isUrgent) q = query(collection(db, `accounts/${accountId}/supplyRequestItems`), where('accountId', '==', accountId), where('isUrgent', '==', true), orderBy('submittedAt', 'desc'), limit(limitN))
+  if (filters.status) q = query(collection(db, `accounts/${accountId}/supplyRequestItems`), where('status', '==', filters.status), orderBy('submittedAt', 'desc'), limit(limitN))
+  if (filters.locationId) q = query(collection(db, `accounts/${accountId}/supplyRequestItems`), where('locationId', '==', filters.locationId), orderBy('submittedAt', 'desc'), limit(limitN))
+  if (filters.isUrgent) q = query(collection(db, `accounts/${accountId}/supplyRequestItems`), where('isUrgent', '==', true), orderBy('submittedAt', 'desc'), limit(limitN))
   const snap = await getDocs(q)
   return snap.docs.map(d => ({ id: d.id, ...d.data() } as WishListRequestItem))
 }
@@ -441,10 +441,10 @@ export async function getDashboardCounts(accountId: string): Promise<{
   newCount: number; approvedCount: number; onHoldCount: number; urgentCount: number
 }> {
   const [newSnap, approvedSnap, holdSnap, urgentSnap] = await Promise.all([
-    getDocs(query(collection(db, `accounts/${accountId}/supplyRequestItems`), where('accountId', '==', accountId), where('status', '==', 'requested'))),
-    getDocs(query(collection(db, `accounts/${accountId}/supplyRequestItems`), where('accountId', '==', accountId), where('status', '==', 'approved'))),
-    getDocs(query(collection(db, `accounts/${accountId}/supplyRequestItems`), where('accountId', '==', accountId), where('status', '==', 'on_hold'))),
-    getDocs(query(collection(db, `accounts/${accountId}/supplyRequestItems`), where('accountId', '==', accountId), where('isUrgent', '==', true), where('status', 'in', ['requested', 'on_hold']))),
+    getDocs(query(collection(db, `accounts/${accountId}/supplyRequestItems`), where('status', '==', 'requested'))),
+    getDocs(query(collection(db, `accounts/${accountId}/supplyRequestItems`), where('status', '==', 'approved'))),
+    getDocs(query(collection(db, `accounts/${accountId}/supplyRequestItems`), where('status', '==', 'on_hold'))),
+    getDocs(query(collection(db, `accounts/${accountId}/supplyRequestItems`), where('isUrgent', '==', true), where('status', 'in', ['requested', 'on_hold']))),
   ])
   return {
     newCount: newSnap.size,
@@ -473,7 +473,6 @@ export async function getPurchasingList(accountId: string): Promise<PurchasingLi
   // Only count the remaining quantity yet to be dispatched
   const snap = await getDocs(query(
     collection(db, `accounts/${accountId}/supplyRequestItems`),
-    where('accountId', '==', accountId),
     where('status', 'in', ['approved', 'ready_to_send', 'on_the_way']),
   ))
   const items = snap.docs.map(d => ({ id: d.id, ...d.data() } as WishListRequestItem & { id: string })  )
