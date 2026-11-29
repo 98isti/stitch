@@ -291,3 +291,227 @@ export async function getOutstandingForVariant(
   const snap = await getDocs(q)
   return snap.docs.map(d => ({ id: d.id, ...d.data() } as WishListRequestItem))
 }
+
+// ─── Phase 3 — Management types ───────────────────────────────────────────────
+
+export type RequestStatus = 'requested' | 'approved' | 'on_hold' | 'rejected'
+
+// Valid status transitions (management-initiated)
+const VALID_TRANSITIONS: Record<RequestStatus, RequestStatus[]> = {
+  requested: ['approved', 'rejected', 'on_hold'],
+  approved:  ['rejected', 'on_hold'],
+  on_hold:   ['approved', 'rejected', 'requested'],
+  rejected:  ['requested'],
+}
+
+export function canTransition(from: RequestStatus, to: RequestStatus): boolean {
+  return VALID_TRANSITIONS[from]?.includes(to) ?? false
+}
+
+export interface StatusHistoryEntry {
+  status: RequestStatus
+  by: string        // Firebase Auth UID (account owner)
+  byName: string    // display name from management session
+  at: any           // Timestamp
+  comment?: string
+}
+
+export interface ManagementAction {
+  status: RequestStatus
+  approvedQuantity?: number    // only for 'approved'
+  comment?: string
+  rejectionReason?: string     // required for 'rejected'
+  reviewedByName: string
+}
+
+// ─── Management actions ───────────────────────────────────────────────────────
+
+import { runTransaction } from 'firebase/firestore'
+
+export async function applyManagementAction(
+  accountId: string,
+  itemId: string,
+  action: ManagementAction,
+  currentUserId: string,
+): Promise<void> {
+  const itemRef = doc(db, `accounts/${accountId}/supplyRequestItems`, itemId)
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(itemRef)
+    if (!snap.exists()) throw new Error('Request item not found')
+    const data = snap.data()
+    const currentStatus = data.status as RequestStatus
+
+    if (!canTransition(currentStatus, action.status)) {
+      throw new Error(`Cannot transition from ${currentStatus} to ${action.status}`)
+    }
+
+    const historyEntry: StatusHistoryEntry = {
+      status: action.status,
+      by: currentUserId,
+      byName: action.reviewedByName,
+      at: serverTimestamp(),
+      comment: action.comment,
+    }
+
+    const update: Record<string, any> = {
+      status: action.status,
+      reviewedBy: currentUserId,
+      reviewedByName: action.reviewedByName,
+      reviewedAt: serverTimestamp(),
+      comment: action.comment ?? null,
+      rejectionReason: action.status === 'rejected' ? (action.rejectionReason ?? null) : null,
+      statusHistory: [...(data.statusHistory ?? []), historyEntry],
+      updatedAt: serverTimestamp(),
+    }
+
+    if (action.status === 'approved') {
+      update.approvedQuantity = action.approvedQuantity ?? data.quantity
+    } else {
+      update.approvedQuantity = null
+    }
+
+    tx.update(itemRef, update)
+  })
+}
+
+export async function bulkApprove(
+  accountId: string,
+  itemIds: string[],
+  reviewedByName: string,
+  currentUserId: string,
+): Promise<{ succeeded: number; skipped: number }> {
+  let succeeded = 0; let skipped = 0
+  for (const itemId of itemIds) {
+    try {
+      await applyManagementAction(accountId, itemId,
+        { status: 'approved', reviewedByName }, currentUserId)
+      succeeded++
+    } catch { skipped++ }
+  }
+  return { succeeded, skipped }
+}
+
+export async function bulkHold(
+  accountId: string,
+  itemIds: string[],
+  reviewedByName: string,
+  currentUserId: string,
+): Promise<{ succeeded: number; skipped: number }> {
+  let succeeded = 0; let skipped = 0
+  for (const itemId of itemIds) {
+    try {
+      await applyManagementAction(accountId, itemId,
+        { status: 'on_hold', reviewedByName }, currentUserId)
+      succeeded++
+    } catch { skipped++ }
+  }
+  return { succeeded, skipped }
+}
+
+// ─── Management queries ───────────────────────────────────────────────────────
+
+export async function getAllRequestItems(
+  accountId: string,
+  filters: { locationId?: string; status?: RequestStatus; isUrgent?: boolean } = {},
+  limitN = 100,
+): Promise<WishListRequestItem[]> {
+  let q = query(
+    collection(db, `accounts/${accountId}/supplyRequestItems`),
+    where('accountId', '==', accountId),
+    orderBy('submittedAt', 'desc'),
+    limit(limitN),
+  )
+  if (filters.status) q = query(collection(db, `accounts/${accountId}/supplyRequestItems`), where('accountId', '==', accountId), where('status', '==', filters.status), orderBy('submittedAt', 'desc'), limit(limitN))
+  if (filters.locationId) q = query(collection(db, `accounts/${accountId}/supplyRequestItems`), where('accountId', '==', accountId), where('locationId', '==', filters.locationId), orderBy('submittedAt', 'desc'), limit(limitN))
+  if (filters.isUrgent) q = query(collection(db, `accounts/${accountId}/supplyRequestItems`), where('accountId', '==', accountId), where('isUrgent', '==', true), orderBy('submittedAt', 'desc'), limit(limitN))
+  const snap = await getDocs(q)
+  return snap.docs.map(d => ({ id: d.id, ...d.data() } as WishListRequestItem))
+}
+
+export async function getDashboardCounts(accountId: string): Promise<{
+  newCount: number; approvedCount: number; onHoldCount: number; urgentCount: number
+}> {
+  const [newSnap, approvedSnap, holdSnap, urgentSnap] = await Promise.all([
+    getDocs(query(collection(db, `accounts/${accountId}/supplyRequestItems`), where('accountId', '==', accountId), where('status', '==', 'requested'))),
+    getDocs(query(collection(db, `accounts/${accountId}/supplyRequestItems`), where('accountId', '==', accountId), where('status', '==', 'approved'))),
+    getDocs(query(collection(db, `accounts/${accountId}/supplyRequestItems`), where('accountId', '==', accountId), where('status', '==', 'on_hold'))),
+    getDocs(query(collection(db, `accounts/${accountId}/supplyRequestItems`), where('accountId', '==', accountId), where('isUrgent', '==', true), where('status', 'in', ['requested', 'on_hold']))),
+  ])
+  return {
+    newCount: newSnap.size,
+    approvedCount: approvedSnap.size,
+    onHoldCount: holdSnap.size,
+    urgentCount: urgentSnap.size,
+  }
+}
+
+// Combined purchasing list from approved items (grouped by variantId or itemId for catalogue items)
+export interface PurchasingLineItem {
+  itemId?: string
+  variantId?: string
+  displayName: string
+  imageUrl?: string
+  unitName: string
+  unitAbbreviation?: string
+  packSize?: number
+  isCustom: boolean
+  totalApprovedQuantity: number
+  byLocation: { locationId: string; locationName: string; quantity: number; requestItemIds: string[] }[]
+}
+
+export async function getPurchasingList(accountId: string): Promise<PurchasingLineItem[]> {
+  const snap = await getDocs(query(
+    collection(db, `accounts/${accountId}/supplyRequestItems`),
+    where('accountId', '==', accountId),
+    where('status', '==', 'approved'),
+  ))
+  const items = snap.docs.map(d => ({ id: d.id, ...d.data() } as WishListRequestItem & { id: string })  )
+
+  // Group by stable key: custom items are never grouped (each is standalone)
+  const groups = new Map<string, PurchasingLineItem>()
+
+  for (const item of items) {
+    const qty = (item as any).approvedQuantity ?? item.quantity
+
+    if (item.isCustom) {
+      // Custom items: never grouped — each is its own line
+      const key = `custom_${item.id}`
+      groups.set(key, {
+        isCustom: true,
+        displayName: item.snapshot.displayName,
+        imageUrl: item.snapshot.imageUrl,
+        unitName: item.snapshot.unitName,
+        unitAbbreviation: item.snapshot.unitAbbreviation,
+        packSize: item.snapshot.packSize,
+        totalApprovedQuantity: qty,
+        byLocation: [{ locationId: item.locationId, locationName: (item as any).locationName ?? item.locationId, quantity: qty, requestItemIds: [item.id] }],
+      })
+      continue
+    }
+
+    // Catalogue items: group by variantId (if present) else itemId
+    const key = item.variantId ? `variant_${item.variantId}` : `item_${item.itemId}`
+    if (!groups.has(key)) {
+      groups.set(key, {
+        itemId: item.itemId,
+        variantId: item.variantId,
+        displayName: item.snapshot.displayName,
+        imageUrl: item.snapshot.imageUrl,
+        unitName: item.snapshot.unitName,
+        unitAbbreviation: item.snapshot.unitAbbreviation,
+        packSize: item.snapshot.packSize,
+        isCustom: false,
+        totalApprovedQuantity: 0,
+        byLocation: [],
+      })
+    }
+    const group = groups.get(key)!
+    group.totalApprovedQuantity += qty
+    const locEntry = group.byLocation.find(l => l.locationId === item.locationId)
+    if (locEntry) { locEntry.quantity += qty; locEntry.requestItemIds.push(item.id) }
+    else group.byLocation.push({ locationId: item.locationId, locationName: (item as any).locationName ?? item.locationId, quantity: qty, requestItemIds: [item.id] })
+  }
+
+  return Array.from(groups.values()).sort((a, b) => a.displayName.localeCompare(b.displayName))
+}

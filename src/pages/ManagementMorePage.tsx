@@ -2,8 +2,8 @@ import { useNavigate } from 'react-router-dom'
 import { getAuth, signOut } from 'firebase/auth'
 import { DEVICE_MODE_KEY } from './DeviceSetupPage'
 import {
-  Users, Settings, Calendar, UserCircle, Package,
-  Ticket, CreditCard, LogOut, RefreshCw, TrendingUp, CalendarDays, UmbrellaOff, DollarSign, BarChart3, ClipboardList
+  Users, Settings, Calendar, UserCircle, Package, ClipboardList,
+  Ticket, CreditCard, LogOut, RefreshCw, TrendingUp, CalendarDays, UmbrellaOff, DollarSign, BarChart3
 } from 'lucide-react'
 
 const SECTIONS = [
@@ -40,6 +40,7 @@ const SECTIONS = [
     title: 'Catalogue',
     items: [
       { label: 'Supply Catalogue', icon: Package,     path: '/mgmt-supply' },
+      { label: 'Shop Requests',    icon: ClipboardList, path: '/mgmt-requests' },
     ],
   },
   {

@@ -55,6 +55,7 @@ import SupplyUnitsPage from './pages/SupplyUnitsPage'
 import SupplyItemsPage from './pages/SupplyItemsPage'
 import SupplyItemPage from './pages/SupplyItemPage'
 import WishListPage from './pages/WishListPage'
+import ShopRequestsPage from './pages/ShopRequestsPage'
 
 function AppRoutes() {
   const { user, loading, onboarded } = useAuth()
@@ -125,6 +126,7 @@ function AppRoutes() {
         <Route path="/mgmt-supply/units" element={<SupplyUnitsPage />} />
         <Route path="/mgmt-supply/items" element={<SupplyItemsPage />} />
         <Route path="/mgmt-supply/items/:id" element={<SupplyItemPage />} />
+        <Route path="/mgmt-requests" element={<ShopRequestsPage />} />
       </Route>
 
       <Route element={user && onboarded ? <POSLayout /> : <Navigate to="/" />}>

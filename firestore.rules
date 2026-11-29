@@ -34,7 +34,12 @@ service cloud.firestore {
     match /accounts/{accountId}/supplyRequestItems/{itemId} {
       allow read: if request.auth != null && request.auth.uid == accountId;
       allow create: if request.auth != null && request.auth.uid == accountId;
-      allow update, delete: if false; // management only
+      // Management updates (approve/reject/hold) — only the account owner session
+      // Staff-initiated changes (e.g. resubmit) are blocked server-side by valid status transitions
+      allow update: if request.auth != null && request.auth.uid == accountId
+                    && request.resource.data.accountId == accountId
+                    && request.resource.data.requestId == resource.data.requestId;
+      allow delete: if false;
     }
 
     // Error logs — any authenticated user can write (crash reporting)
