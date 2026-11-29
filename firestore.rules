@@ -25,6 +25,20 @@ service cloud.firestore {
       allow write: if false; // admin only via Firebase console / server SDK
     }
 
+    // Universal Notification System
+    match /accounts/{accountId}/notifications/{notifId} {
+      // Anyone in the account can read notifications
+      allow read: if request.auth != null && request.auth.uid == accountId;
+      // Create: only the account owner session (enforced by auth.uid === accountId)
+      // This covers both management actions and POS device actions (all use same session)
+      allow create: if request.auth != null && request.auth.uid == accountId
+                    && request.resource.data.accountId == accountId;
+      // Update: only allowed to add to readBy array (mark as read) — not modify content
+      allow update: if request.auth != null && request.auth.uid == accountId
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy']);
+      allow delete: if false;
+    }
+
     // Supply Wish List — fulfilment events (subcollection)
     match /accounts/{accountId}/supplyRequestItems/{itemId}/fulfilmentEvents/{eventId} {
       allow read: if request.auth != null && request.auth.uid == accountId;

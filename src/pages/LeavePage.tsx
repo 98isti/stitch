@@ -5,6 +5,7 @@ import {
   deleteDoc, doc, serverTimestamp, getDoc
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'
+import { notifyEmployee } from '../lib/notifications'
 import { withRetry } from '../lib/withRetry'
 import { useAuth } from '../context/AuthContext'
 import { useStaff } from '../context/StaffContext'
@@ -193,6 +194,19 @@ export default function LeavePage() {
     await updateDoc(doc(db, 'accounts', accountId, 'leaveRequests', req.id), {
       status, updatedAt: serverTimestamp()
     })
+    // Notify employee (private notification — only visible when their PIN session matches)
+    if (req.employeeId) {
+      await notifyEmployee(
+        accountId, req.employeeId,
+        status === 'approved' ? 'leave_approved' : 'leave_rejected',
+        status === 'approved' ? 'Leave request approved' : 'Leave request not approved',
+        status === 'approved'
+          ? 'Your leave request has been approved.'
+          : 'Your leave request was not approved. See management for details.',
+        'leave_' + status + '_' + req.id,
+        { relatedId: req.id }
+      ).catch(() => {})
+    }
     load()
   }
 

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { confirmReceipt, computeFulfilment, bulkConfirmReceipt } from '../lib/fulfilment'
+import { notifyManagement } from '../lib/notifications'
 import type { WishListRequestItem } from '../lib/wishlist'
 import { X, Check, Package } from 'lucide-react'
 
@@ -38,6 +39,16 @@ export default function ReceiptSheet({ items, accountId, locationId, byId, byNam
     setSaving(true)
     setError('')
     try {
+      const hasIssues = notes.toLowerCase().includes('missing') || notes.toLowerCase().includes('damaged') || notes.toLowerCase().includes('wrong') || notes.toLowerCase().includes('incorrect')
+      const notifType = hasIssues ? 'wish_list_receipt_issue' : 'wish_list_receipt_confirmed'
+      const notifTitle = hasIssues ? 'Receipt issue reported' : 'Supplies received'
+      const notifDesc = isBulk
+        ? `${items.length} supply items received by ${locationId}${notes ? ': ' + notes.slice(0, 80) : ''}.`
+        : `${items[0].snapshot.displayName} received by ${locationId}${notes ? ': ' + notes.slice(0, 80) : ''}.`
+      notifyManagement(accountId, notifType, notifTitle, notifDesc,
+        `wish_list_receipt_${accountId}_${locationId}_${Date.now()}`,
+        { locationId, priority: hasIssues ? 'urgent' : 'normal' }
+      ).catch(() => {})
       if (isBulk) {
         const payload = items
           .map(i => ({ itemId: i.id, qty: quantities[i.id] ?? 0 }))

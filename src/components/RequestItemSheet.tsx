@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { applyManagementAction, canTransition, type WishListRequestItem, type RequestStatus } from '../lib/wishlist'
+import { notifyLocation } from '../lib/notifications'
 import { X, Package, Zap, Check, ChevronDown, ChevronUp } from 'lucide-react'
 
 const STATUS_LABELS: Record<RequestStatus, string> = {
@@ -57,6 +58,19 @@ export default function RequestItemSheet({ item, accountId, currentUserId, curre
         rejectionReason: action === 'rejected' ? rejectionReason.trim() : undefined,
         reviewedByName: currentUserName,
       }, currentUserId)
+      // Notify shop of approval or rejection
+      if ((action === 'approved' || action === 'rejected') && item.locationId) {
+        await notifyLocation(
+          accountId, item.locationId, (item as any).locationName ?? item.locationId,
+          action === 'approved' ? 'wish_list_approved' : 'wish_list_rejected',
+          action === 'approved' ? 'Supply request approved' : 'Supply request not approved',
+          action === 'approved'
+            ? `${item.snapshot.displayName} — ${approvedQty} ${item.snapshot.unitName} approved.`
+            : `${item.snapshot.displayName} — ${rejectionReason || "See management for details."}`,
+          `wish_list_${action}_${item.id}_${Date.now()}`,
+          { relatedId: item.id, priority: 'normal' }
+        ).catch(() => {})
+      }
       onSaved()
     } catch (e: any) {
       setError(e.message ?? 'Failed to update. Please try again.')

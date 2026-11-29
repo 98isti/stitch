@@ -1,3 +1,4 @@
+import { notifyManagement } from '../lib/notifications'
 import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
@@ -147,6 +148,16 @@ export default function WishListPage() {
       clearDraft(accountId, activeLoc.id)
       setDraft([])
       setSubmitted(true)
+      // Notify management of new wish list submission
+      const hasUrgent = draft.some(d => d.isUrgent)
+      await notifyManagement(
+        accountId,
+        hasUrgent ? 'wish_list_urgent' : 'wish_list_submitted',
+        hasUrgent ? `⚡ Urgent request from ${activeLoc.name}` : `New wish list from ${activeLoc.name}`,
+        `${staff?.name ?? 'Staff'} submitted a wish list with ${draft.length} item${draft.length !== 1 ? 's' : ''}${hasUrgent ? ' (includes urgent items)' : ''}.`,
+        'wish_list_submit_' + accountId + '_' + activeLoc.id + '_' + Date.now(),
+        { locationId: activeLoc.id, locationName: activeLoc.name, priority: hasUrgent ? 'urgent' : 'normal' }
+      ).catch(() => {})  // non-blocking — don't fail the submit if notification fails
     } catch (e) {
       setSubmitError('Submission failed. Your list is saved — please try again.')
     }

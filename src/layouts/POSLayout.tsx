@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react'
 import { Outlet, useNavigate, useLocation } from 'react-router-dom'
 import { ClipboardList, List, Calendar, MoreHorizontal, LogOut, BarChart2 } from 'lucide-react'
+import NotificationBell from '../components/NotificationBell'
+import NotificationCentre from '../components/NotificationCentre'
 import { useAuth } from '../context/AuthContext'
 import { useDailyRevenue } from '../hooks/useDailyRevenue'
 import { useLocations } from '../hooks/useLocations'
@@ -84,6 +86,14 @@ export default function POSLayout() {
   const revenueTarget = ((activeLocation as any)?.dailyTarget as number | undefined) ?? parseFloat(localStorage.getItem('stitch_revenue_target') ?? '500')
   const progressPct = revenueTarget > 0 ? Math.min(100, (dailyRevenue / revenueTarget) * 100) : 0
   const [showMore, setShowMore] = useState(false)
+  const [showNotifCentre, setShowNotifCentre] = useState(false)
+
+  // Notification state
+  const [locationNotifications] = useState<any[]>([])
+  const [employeeNotifications] = useState<any[]>([])
+  const activeLoc = (() => { try { return JSON.parse(localStorage.getItem('stitch_active_location') ?? 'null') } catch { return null } })()
+  const locationUnread = locationNotifications.filter((n: any) => !n.readBy?.includes(activeLoc?.id)).length
+  const employeeUnread = employeeNotifications.filter((n: any) => staff && !n.readBy?.includes(staff.id)).length
   const [showScreenSaver, setShowScreenSaver] = useState(false)
   const [showSignOutConfirm, setShowSignOutConfirm] = useState(false)
 
@@ -193,6 +203,10 @@ export default function POSLayout() {
               <BarChart2 size={17} />
               <span>Daily Sales</span>
             </button>
+            <button onClick={() => setShowNotifCentre(true)}
+              className="relative flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl transition-colors text-sm font-medium text-gray-600 hover:bg-gray-100">
+              <NotificationBell unread={locationUnread + employeeUnread} onClick={() => {}} size="sm" />
+            </button>
             <button onClick={() => setShowMore(m => !m)}
               className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl transition-colors text-sm font-medium ${showMore ? 'bg-navy text-white' : 'text-gray-600 hover:bg-gray-100'}`}>
               <MoreHorizontal size={17} />
@@ -203,6 +217,17 @@ export default function POSLayout() {
       )}
 
       {/* ── SIGN OUT CONFIRMATION DIALOG ── */}
+      {showNotifCentre && accountId && activeLoc && (
+        <NotificationCentre
+          notifications={locationNotifications}
+          employeeNotifications={employeeNotifications}
+          viewerId={activeLoc.id}
+          viewerType="location"
+          accountId={accountId}
+          employeeId={staff?.id}
+          onClose={() => setShowNotifCentre(false)}
+        />
+      )}
       {showSignOutConfirm && (
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 p-6">
           <div className="bg-white rounded-3xl shadow-2xl max-w-sm w-full p-6 flex flex-col items-center gap-4">

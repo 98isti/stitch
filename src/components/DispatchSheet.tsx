@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { dispatchItem, markReadyToSend, computeFulfilment } from '../lib/fulfilment'
+import { notifyLocation } from '../lib/notifications'
 import type { WishListRequestItem } from '../lib/wishlist'
 import { X, Check, Package } from 'lucide-react'
 
@@ -48,6 +49,22 @@ export default function DispatchSheet({ items, accountId, locationId, byId, byNa
           if (qty <= 0) { skipped++; continue }
           await dispatchItem(accountId, item.id, locationId, qty, byId, byName, notes || undefined)
         }
+      }
+      // Notify shop of dispatch
+      const dispatchedItems = items.filter(i => (mode === 'dispatch') && (quantities[i.id] ?? 0) > 0)
+      if (mode === 'dispatch' && dispatchedItems.length > 0) {
+        const first = dispatchedItems[0]
+        const summary = dispatchedItems.length === 1
+          ? `${first.snapshot.displayName} — ${quantities[first.id]} ${first.snapshot.unitName} dispatched.`
+          : `${dispatchedItems.length} supply items have been dispatched to your shop.`
+        await notifyLocation(
+          accountId, locationId, locationId,
+          'wish_list_dispatched',
+          'Supplies are on their way',
+          summary,
+          `wish_list_dispatch_${accountId}_${locationId}_${Date.now()}`,
+          {}
+        ).catch(() => {})
       }
       onSaved()
       if (skipped > 0) alert(`${skipped} item(s) skipped (qty was 0).`)
