@@ -4,7 +4,7 @@
 
 import {
   collection, doc, setDoc, updateDoc, getDocs,
-  query, orderBy, where, limit, onSnapshot,
+  query, where, limit, onSnapshot,
   serverTimestamp, arrayUnion,
 } from 'firebase/firestore'
 import { db } from './firebase'
