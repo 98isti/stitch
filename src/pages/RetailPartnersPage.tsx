@@ -24,7 +24,9 @@ export interface RetailPartner {
   name: string
   locationId: string
   locationName: string
+  level?: string          // e.g. '5' or '3, 4, 5, 6'
   shopNumber?: string
+  nearbyLandmark?: string
   contactPerson?: string
   contactPersonPosition?: string
   phone?: string
@@ -91,6 +93,8 @@ function AddEditRetailerSheet({
 }: AddEditSheetProps) {
   const [name, setName] = useState(existing?.name ?? '')
   const [selLocationId, setSelLocationId] = useState(existing?.locationId ?? defaultLocationId)
+  const [level, setLevel] = useState(existing?.level ?? '')
+  const [nearbyLandmark, setNearbyLandmark] = useState(existing?.nearbyLandmark ?? '')
   const [shopNumber, setShopNumber] = useState(existing?.shopNumber ?? '')
   const [contactPerson, setContactPerson] = useState(existing?.contactPerson ?? '')
   const [contactPersonPosition, setContactPersonPosition] = useState(existing?.contactPersonPosition ?? '')
@@ -126,6 +130,8 @@ function AddEditRetailerSheet({
           name: name.trim(),
           locationId: selLocationId,
           locationName: selLocationName,
+          level: level.trim() || null,
+          nearbyLandmark: nearbyLandmark.trim() || null,
           shopNumber: shopNumber.trim() || null,
           contactPerson: contactPerson.trim() || null,
           contactPersonPosition: contactPersonPosition.trim() || null,
@@ -146,6 +152,8 @@ function AddEditRetailerSheet({
           name: name.trim(),
           locationId: selLocationId,
           locationName: selLocationName,
+          level: level.trim() || null,
+          nearbyLandmark: nearbyLandmark.trim() || null,
           shopNumber: shopNumber.trim() || null,
           contactPerson: contactPerson.trim() || null,
           contactPersonPosition: contactPersonPosition.trim() || null,
@@ -213,10 +221,30 @@ function AddEditRetailerSheet({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-500 mb-1">Shop Number / Level</label>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Floor / Level</label>
             <input
               className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20"
-              placeholder="e.g. Shop 123, Level 2"
+              placeholder="e.g. 3  or  3, 4, 5"
+              value={level}
+              onChange={e => setLevel(e.target.value)}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Nearby Landmark</label>
+            <input
+              className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20"
+              placeholder="e.g. near Myer"
+              value={nearbyLandmark}
+              onChange={e => setNearbyLandmark(e.target.value)}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Shop Number</label>
+            <input
+              className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20"
+              placeholder="e.g. Shop 123"
               value={shopNumber}
               onChange={e => setShopNumber(e.target.value)}
             />
@@ -329,6 +357,7 @@ export default function RetailPartnersPage() {
   const [statusFilter, setStatusFilter] = useState<PartnerStatus | 'All'>('All')
   const [followUpFilter, setFollowUpFilter] = useState<'all' | 'due'>('all')
   const [showAddSheet, setShowAddSheet] = useState(false)
+  const [levelFilter, setLevelFilter] = useState<string>('all')
   const searchRef = useRef<HTMLInputElement>(null)
 
   // Redirect if wrong account
@@ -366,6 +395,20 @@ export default function RetailPartnersPage() {
 
   const today = todayStr()
 
+  // Derive available levels dynamically from filtered-by-location partners
+  const availableLevels = useMemo(() => {
+    const locationPartners = selectedLocationId === 'all'
+      ? partners
+      : partners.filter(p => p.locationId === selectedLocationId)
+    const levelSet = new Set<string>()
+    locationPartners.forEach(p => {
+      if (p.level) {
+        p.level.split(',').map(l => l.trim()).filter(Boolean).forEach(l => levelSet.add(l))
+      }
+    })
+    return Array.from(levelSet).sort((a, b) => Number(a) - Number(b))
+  }, [partners, selectedLocationId])
+
   const filtered = useMemo(() => {
     let list = partners
     if (selectedLocationId !== 'all') {
@@ -381,8 +424,14 @@ export default function RetailPartnersPage() {
     if (followUpFilter === 'due') {
       list = list.filter(p => p.nextFollowUpDate && p.nextFollowUpDate <= today)
     }
+    if (levelFilter !== 'all') {
+      list = list.filter(p => {
+        if (!p.level) return false
+        return p.level.split(',').map(l => l.trim()).includes(levelFilter)
+      })
+    }
     return list
-  }, [partners, selectedLocationId, searchQuery, statusFilter, followUpFilter, today])
+  }, [partners, selectedLocationId, searchQuery, statusFilter, followUpFilter, levelFilter, today])
 
   // Active location for the add sheet
   const activeLocation = locations.find(l => l.id === selectedLocationId) ?? locations[0]
@@ -466,6 +515,20 @@ export default function RetailPartnersPage() {
             {STATUS_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}
           </select>
 
+          {/* Level filter — only shown if levels available */}
+          {availableLevels.length > 0 && (
+            <select
+              className="flex-shrink-0 text-xs border border-gray-200 rounded-lg px-2 py-1.5 bg-white text-gray-700 focus:outline-none"
+              value={levelFilter}
+              onChange={e => setLevelFilter(e.target.value)}
+            >
+              <option value="all">All Levels</option>
+              {availableLevels.map(l => (
+                <option key={l} value={l}>Level {l}</option>
+              ))}
+            </select>
+          )}
+
           {/* Follow-up filter */}
           <button
             onClick={() => setFollowUpFilter(f => f === 'due' ? 'all' : 'due')}
@@ -534,11 +597,15 @@ export default function RetailPartnersPage() {
                         {partner.status}
                       </span>
                     </div>
-                    <div className="flex items-center gap-1 text-xs text-gray-400 mb-1">
+                    <div className="flex items-center gap-1 text-xs text-gray-400 mb-0.5">
                       <MapPin size={11} />
                       <span className="truncate">{partner.locationName}</span>
+                      {partner.level && <span>· Level {partner.level}</span>}
                       {partner.shopNumber && <span>· {partner.shopNumber}</span>}
                     </div>
+                    {partner.nearbyLandmark && (
+                      <p className="text-xs text-gray-400 mb-0.5">Near {partner.nearbyLandmark}</p>
+                    )}
                     <div className="flex items-center gap-4 text-xs text-gray-400">
                       <span>Last visit: {fmtDate(partner.lastVisitDate)}</span>
                       {partner.nextFollowUpDate && (

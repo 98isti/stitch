@@ -10,7 +10,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import LoadError from '../components/LoadError'
 import {
   ArrowLeft, Pencil, Plus, Phone, Mail, MapPin,
-  User, FileText, X, ChevronDown, ChevronUp
+  User, FileText, X, ChevronDown, ChevronUp, Layers, Navigation
 } from 'lucide-react'
 import type { RetailPartner, PartnerStatus } from './RetailPartnersPage'
 
@@ -81,6 +81,8 @@ interface EditRetailerSheetProps {
 function EditRetailerSheet({ accountId, partner, locations, allPartners, onClose }: EditRetailerSheetProps) {
   const [name, setName] = useState(partner.name)
   const [selLocationId, setSelLocationId] = useState(partner.locationId)
+  const [level, setLevel] = useState(partner.level ?? '')
+  const [nearbyLandmark, setNearbyLandmark] = useState(partner.nearbyLandmark ?? '')
   const [shopNumber, setShopNumber] = useState(partner.shopNumber ?? '')
   const [contactPerson, setContactPerson] = useState(partner.contactPerson ?? '')
   const [contactPersonPosition, setContactPersonPosition] = useState(partner.contactPersonPosition ?? '')
@@ -114,6 +116,8 @@ function EditRetailerSheet({ accountId, partner, locations, allPartners, onClose
         name: name.trim(),
         locationId: selLocationId,
         locationName: selLocationName,
+        level: level.trim() || null,
+        nearbyLandmark: nearbyLandmark.trim() || null,
         shopNumber: shopNumber.trim() || null,
         contactPerson: contactPerson.trim() || null,
         contactPersonPosition: contactPersonPosition.trim() || null,
@@ -158,8 +162,18 @@ function EditRetailerSheet({ accountId, partner, locations, allPartners, onClose
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-500 mb-1">Shop Number / Level</label>
-            <input className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20" placeholder="e.g. Shop 123, Level 2" value={shopNumber} onChange={e => setShopNumber(e.target.value)} />
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Floor / Level</label>
+            <input className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20" placeholder="e.g. 3  or  3, 4, 5" value={level} onChange={e => setLevel(e.target.value)} />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Nearby Landmark</label>
+            <input className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20" placeholder="e.g. near Myer" value={nearbyLandmark} onChange={e => setNearbyLandmark(e.target.value)} />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Shop Number</label>
+            <input className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20" placeholder="e.g. Shop 123" value={shopNumber} onChange={e => setShopNumber(e.target.value)} />
           </div>
 
           <div>
@@ -494,11 +508,15 @@ export default function RetailPartnerDetailPage() {
           </button>
           <div className="flex-1 min-w-0">
             <h1 className="text-lg font-bold text-gray-900 truncate">{partner.name}</h1>
-            <p className="text-xs text-gray-400 flex items-center gap-1">
+            <p className="text-xs text-gray-400 flex items-center gap-1 flex-wrap">
               <MapPin size={10} />
               {partner.locationName}
+              {partner.level && ` · Level ${partner.level}`}
               {partner.shopNumber && ` · ${partner.shopNumber}`}
             </p>
+            {partner.nearbyLandmark && (
+              <p className="text-xs text-gray-400">Near {partner.nearbyLandmark}</p>
+            )}
           </div>
           <span className={`flex-shrink-0 text-xs font-medium px-2.5 py-1 rounded-full ${STATUS_COLORS[partner.status]}`}>
             {partner.status}
@@ -522,6 +540,24 @@ export default function RetailPartnerDetailPage() {
             </button>
           </div>
 
+          {partner.level && (
+            <div className="flex items-center gap-2">
+              <Layers size={15} className="text-gray-400 flex-shrink-0" />
+              <span className="text-sm text-gray-700">Level {partner.level}</span>
+            </div>
+          )}
+          {partner.shopNumber && (
+            <div className="flex items-center gap-2">
+              <MapPin size={15} className="text-gray-400 flex-shrink-0" />
+              <span className="text-sm text-gray-700">{partner.shopNumber}</span>
+            </div>
+          )}
+          {partner.nearbyLandmark && (
+            <div className="flex items-center gap-2">
+              <Navigation size={15} className="text-gray-400 flex-shrink-0" />
+              <span className="text-sm text-gray-700">Near {partner.nearbyLandmark}</span>
+            </div>
+          )}
           {partner.contactPerson && (
             <div className="flex items-start gap-2">
               <User size={15} className="text-gray-400 mt-0.5 flex-shrink-0" />
@@ -545,8 +581,8 @@ export default function RetailPartnerDetailPage() {
               <a href={`mailto:${partner.email}`} className="text-sm text-navy truncate">{partner.email}</a>
             </div>
           )}
-          {!partner.contactPerson && !partner.phone && !partner.email && (
-            <p className="text-xs text-gray-400">No contact details recorded.</p>
+          {!partner.level && !partner.shopNumber && !partner.nearbyLandmark && !partner.contactPerson && !partner.phone && !partner.email && (
+            <p className="text-xs text-gray-400">No details recorded.</p>
           )}
         </div>
 
