@@ -1,0 +1,700 @@
+import { useEffect, useState } from 'react'
+import {
+  collection, doc, onSnapshot, query, orderBy,
+  writeBatch, serverTimestamp, updateDoc, getDocs
+} from 'firebase/firestore'
+import { db } from '../lib/firebase'
+import { useAuth } from '../context/AuthContext'
+import { useLocations } from '../hooks/useLocations'
+import { useNavigate, useParams } from 'react-router-dom'
+import LoadError from '../components/LoadError'
+import {
+  ArrowLeft, Pencil, Plus, Phone, Mail, MapPin,
+  User, FileText, X, ChevronDown, ChevronUp
+} from 'lucide-react'
+import type { RetailPartner, PartnerStatus } from './RetailPartnersPage'
+
+// ─── Feature restricted to Sew Smart account ───────────────────────────────
+const SEW_SMART_ACCOUNT_ID = 'Sz8gXYRx0OTLEDPchb2yi7FIReL2'
+
+// ─── Types ──────────────────────────────────────────────────────────────────
+interface RetailPartnerVisit {
+  id: string
+  visitDate: string   // YYYY-MM-DD
+  visitedBy: string
+  notes: string
+  flyersProvided?: number
+  statusAfterVisit: PartnerStatus
+  nextFollowUpDate?: string
+  createdAt?: { seconds: number }
+}
+
+interface StaffMember {
+  id: string
+  name: string
+  firstName: string
+}
+
+// ─── Helpers ────────────────────────────────────────────────────────────────
+const STATUS_OPTIONS: PartnerStatus[] = ['Not Visited', 'Interested', 'Active', 'Not Interested']
+
+const STATUS_COLORS: Record<PartnerStatus, string> = {
+  'Not Visited':    'bg-gray-100 text-gray-600',
+  'Interested':     'bg-yellow-100 text-yellow-700',
+  'Active':         'bg-green-100 text-green-700',
+  'Not Interested': 'bg-red-100 text-red-600',
+}
+
+function todayStr() {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+function fmtDate(dateStr?: string | null) {
+  if (!dateStr) return '—'
+  return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-AU', {
+    day: 'numeric', month: 'short', year: 'numeric'
+  })
+}
+
+function fmtDateTime(seconds?: number) {
+  if (!seconds) return ''
+  return new Date(seconds * 1000).toLocaleDateString('en-AU', {
+    day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
+  })
+}
+
+function isOverdue(dateStr?: string | null) {
+  if (!dateStr) return false
+  return dateStr < todayStr()
+}
+
+// ─── Edit Retailer Sheet ─────────────────────────────────────────────────────
+interface EditRetailerSheetProps {
+  accountId: string
+  partner: RetailPartner
+  locations: { id: string; name: string }[]
+  allPartners: RetailPartner[]
+  onClose: () => void
+}
+
+function EditRetailerSheet({ accountId, partner, locations, allPartners, onClose }: EditRetailerSheetProps) {
+  const [name, setName] = useState(partner.name)
+  const [selLocationId, setSelLocationId] = useState(partner.locationId)
+  const [shopNumber, setShopNumber] = useState(partner.shopNumber ?? '')
+  const [contactPerson, setContactPerson] = useState(partner.contactPerson ?? '')
+  const [contactPersonPosition, setContactPersonPosition] = useState(partner.contactPersonPosition ?? '')
+  const [phone, setPhone] = useState(partner.phone ?? '')
+  const [email, setEmail] = useState(partner.email ?? '')
+  const [status, setStatus] = useState<PartnerStatus>(partner.status)
+  const [nextFollowUpDate, setNextFollowUpDate] = useState(partner.nextFollowUpDate ?? '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  const selLocationName = locations.find(l => l.id === selLocationId)?.name ?? partner.locationName
+
+  async function handleSave() {
+    if (!name.trim()) { setError('Retailer name is required'); return }
+    if (!selLocationId) { setError('Please select a location'); return }
+
+    const dup = allPartners.find(p =>
+      p.id !== partner.id &&
+      p.locationId === selLocationId &&
+      p.name.trim().toLowerCase() === name.trim().toLowerCase()
+    )
+    if (dup) {
+      setError(`A retailer named "${name.trim()}" already exists at this location.`)
+      return
+    }
+
+    setSaving(true)
+    setError('')
+    try {
+      await updateDoc(doc(db, 'accounts', accountId, 'retailPartners', partner.id), {
+        name: name.trim(),
+        locationId: selLocationId,
+        locationName: selLocationName,
+        shopNumber: shopNumber.trim() || null,
+        contactPerson: contactPerson.trim() || null,
+        contactPersonPosition: contactPersonPosition.trim() || null,
+        phone: phone.trim() || null,
+        email: email.trim() || null,
+        status,
+        nextFollowUpDate: nextFollowUpDate || null,
+        updatedAt: serverTimestamp(),
+      })
+      onClose()
+    } catch (e) {
+      setError('Failed to save. Please try again.')
+      console.error(e)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="bg-white w-full max-w-lg rounded-t-2xl max-h-[90vh] flex flex-col">
+        <div className="flex items-center justify-between px-4 py-4 border-b border-gray-100">
+          <h2 className="text-base font-semibold text-gray-900">Edit Retailer</h2>
+          <button onClick={onClose} className="p-1 text-gray-400 hover:text-gray-600"><X size={20} /></button>
+        </div>
+
+        <div className="overflow-y-auto flex-1 px-4 py-4 space-y-4">
+          {error && (
+            <div className="bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-sm text-red-700">{error}</div>
+          )}
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Retailer Name *</label>
+            <input className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20" value={name} onChange={e => setName(e.target.value)} />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Sew Smart Location *</label>
+            <select className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20 bg-white" value={selLocationId} onChange={e => setSelLocationId(e.target.value)}>
+              {locations.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Shop Number / Level</label>
+            <input className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20" placeholder="e.g. Shop 123, Level 2" value={shopNumber} onChange={e => setShopNumber(e.target.value)} />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Contact Person</label>
+            <input className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20" value={contactPerson} onChange={e => setContactPerson(e.target.value)} />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Contact Person's Position</label>
+            <input className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20" placeholder="e.g. Store Manager" value={contactPersonPosition} onChange={e => setContactPersonPosition(e.target.value)} />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Phone Number</label>
+            <input className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20" value={phone} onChange={e => setPhone(e.target.value)} />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Email Address</label>
+            <input type="email" className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20" value={email} onChange={e => setEmail(e.target.value)} />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Partnership Status</label>
+            <div className="grid grid-cols-2 gap-2">
+              {STATUS_OPTIONS.map(s => (
+                <button key={s} onClick={() => setStatus(s)} className={`px-3 py-2 rounded-xl text-xs font-medium border transition-colors text-left ${status === s ? 'border-navy bg-navy text-white' : 'border-gray-200 text-gray-700 hover:bg-gray-50'}`}>
+                  {s}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Next Follow-up Date</label>
+            <div className="flex gap-2">
+              <input type="date" className="flex-1 border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20" value={nextFollowUpDate} onChange={e => setNextFollowUpDate(e.target.value)} />
+              {nextFollowUpDate && (
+                <button onClick={() => setNextFollowUpDate('')} className="px-3 py-2 border border-gray-200 rounded-xl text-xs text-gray-500 hover:bg-gray-50">Clear</button>
+              )}
+            </div>
+          </div>
+
+          <div className="bg-gray-50 rounded-xl px-3 py-3">
+            <p className="text-xs font-semibold text-gray-500 mb-1">Referral Code</p>
+            <p className="text-sm font-mono font-bold text-gray-800 tracking-widest">{partner.referralCode}</p>
+            <p className="text-xs text-gray-400 mt-1">This code is permanent and cannot be changed.</p>
+          </div>
+        </div>
+
+        <div className="px-4 py-4 border-t border-gray-100">
+          <button onClick={handleSave} disabled={saving} className="w-full bg-navy text-white rounded-xl py-3 text-sm font-semibold disabled:opacity-60 hover:bg-navy/90 transition-colors">
+            {saving ? 'Saving…' : 'Save Changes'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ─── Add Visit Sheet ─────────────────────────────────────────────────────────
+interface AddVisitSheetProps {
+  accountId: string
+  partner: RetailPartner
+  onClose: () => void
+}
+
+function AddVisitSheet({ accountId, partner, onClose }: AddVisitSheetProps) {
+  const [visitDate, setVisitDate] = useState(todayStr())
+  const [visitedBy, setVisitedBy] = useState('')
+  const [notes, setNotes] = useState('')
+  const [flyersProvided, setFlyersProvided] = useState('')
+  const [status, setStatus] = useState<PartnerStatus>(partner.status)
+  const [nextFollowUpDate, setNextFollowUpDate] = useState(partner.nextFollowUpDate ?? '')
+  const [staff, setStaff] = useState<StaffMember[]>([])
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  // Load staff list
+  useEffect(() => {
+    if (!accountId) return
+    getDocs(collection(db, 'accounts', accountId, 'staff'))
+      .then(snap => {
+        const members = snap.docs.map(d => ({ id: d.id, ...d.data() } as StaffMember))
+          .sort((a, b) => a.name.localeCompare(b.name))
+        setStaff(members)
+      })
+      .catch(() => {/* non-critical */})
+  }, [accountId])
+
+  async function handleSave() {
+    if (!notes.trim()) { setError('Visit notes are required'); return }
+    if (!visitedBy.trim()) { setError('Please enter who visited'); return }
+
+    setSaving(true)
+    setError('')
+    try {
+      const batch = writeBatch(db)
+
+      // Add visit record
+      const visitRef = doc(collection(db, 'accounts', accountId, 'retailPartners', partner.id, 'visits'))
+      batch.set(visitRef, {
+        visitDate,
+        visitedBy: visitedBy.trim(),
+        notes: notes.trim(),
+        flyersProvided: flyersProvided ? parseInt(flyersProvided) : null,
+        statusAfterVisit: status,
+        nextFollowUpDate: nextFollowUpDate || null,
+        createdAt: serverTimestamp(),
+      })
+
+      // Update retailer
+      const partnerRef = doc(db, 'accounts', accountId, 'retailPartners', partner.id)
+      batch.update(partnerRef, {
+        lastVisitDate: visitDate,
+        status,
+        nextFollowUpDate: nextFollowUpDate || null,
+        updatedAt: serverTimestamp(),
+      })
+
+      await batch.commit()
+      onClose()
+    } catch (e) {
+      setError('Failed to save visit. Please try again.')
+      console.error(e)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="bg-white w-full max-w-lg rounded-t-2xl max-h-[90vh] flex flex-col">
+        <div className="flex items-center justify-between px-4 py-4 border-b border-gray-100">
+          <div>
+            <h2 className="text-base font-semibold text-gray-900">Add Visit</h2>
+            <p className="text-xs text-gray-400">{partner.name}</p>
+          </div>
+          <button onClick={onClose} className="p-1 text-gray-400 hover:text-gray-600"><X size={20} /></button>
+        </div>
+
+        <div className="overflow-y-auto flex-1 px-4 py-4 space-y-4">
+          {error && (
+            <div className="bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-sm text-red-700">{error}</div>
+          )}
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Visit Date</label>
+            <input type="date" className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20" value={visitDate} onChange={e => setVisitDate(e.target.value)} />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Visited By *</label>
+            {staff.length > 0 ? (
+              <select
+                className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20 bg-white"
+                value={visitedBy}
+                onChange={e => setVisitedBy(e.target.value)}
+              >
+                <option value="">Select team member…</option>
+                {staff.map(s => <option key={s.id} value={s.name}>{s.name}</option>)}
+                <option value="__other">Other…</option>
+              </select>
+            ) : (
+              <input
+                className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20"
+                placeholder="Enter name"
+                value={visitedBy}
+                onChange={e => setVisitedBy(e.target.value)}
+              />
+            )}
+            {visitedBy === '__other' && (
+              <input
+                className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20 mt-2"
+                placeholder="Enter name"
+                autoFocus
+                onChange={e => setVisitedBy(e.target.value)}
+              />
+            )}
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Visit Notes *</label>
+            <textarea
+              className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20 resize-none"
+              placeholder="What happened during the visit? Any key conversations or outcomes?"
+              rows={4}
+              value={notes}
+              onChange={e => setNotes(e.target.value)}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Flyers Provided</label>
+            <input
+              type="number"
+              min="0"
+              className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20"
+              placeholder="Number of flyers given (optional)"
+              value={flyersProvided}
+              onChange={e => setFlyersProvided(e.target.value)}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Updated Partnership Status</label>
+            <div className="grid grid-cols-2 gap-2">
+              {STATUS_OPTIONS.map(s => (
+                <button key={s} onClick={() => setStatus(s)} className={`px-3 py-2 rounded-xl text-xs font-medium border transition-colors text-left ${status === s ? 'border-navy bg-navy text-white' : 'border-gray-200 text-gray-700 hover:bg-gray-50'}`}>
+                  {s}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1">Next Follow-up Date</label>
+            <div className="flex gap-2">
+              <input type="date" className="flex-1 border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-navy/20" value={nextFollowUpDate} onChange={e => setNextFollowUpDate(e.target.value)} />
+              {nextFollowUpDate && (
+                <button onClick={() => setNextFollowUpDate('')} className="px-3 py-2 border border-gray-200 rounded-xl text-xs text-gray-500 hover:bg-gray-50">Clear</button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="px-4 py-4 border-t border-gray-100">
+          <button onClick={handleSave} disabled={saving} className="w-full bg-navy text-white rounded-xl py-3 text-sm font-semibold disabled:opacity-60 hover:bg-navy/90 transition-colors">
+            {saving ? 'Saving…' : 'Save Visit'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ─── Main Detail Page ────────────────────────────────────────────────────────
+export default function RetailPartnerDetailPage() {
+  const { accountId } = useAuth()
+  const navigate = useNavigate()
+  const { id: partnerId } = useParams<{ id: string }>()
+  const { locations } = useLocations(accountId)
+
+  const [partner, setPartner] = useState<RetailPartner | null>(null)
+  const [allPartners, setAllPartners] = useState<RetailPartner[]>([])
+  const [visits, setVisits] = useState<RetailPartnerVisit[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(false)
+  const [showEditSheet, setShowEditSheet] = useState(false)
+  const [showAddVisit, setShowAddVisit] = useState(false)
+  const [expandedVisits, setExpandedVisits] = useState<Set<string>>(new Set())
+
+  // Redirect if wrong account
+  useEffect(() => {
+    if (accountId && accountId !== SEW_SMART_ACCOUNT_ID) {
+      navigate('/', { replace: true })
+    }
+  }, [accountId, navigate])
+
+  // Load partner
+  useEffect(() => {
+    if (!accountId || !partnerId || accountId !== SEW_SMART_ACCOUNT_ID) return
+    setLoading(true)
+    setError(false)
+    const unsub = onSnapshot(
+      doc(db, 'accounts', accountId, 'retailPartners', partnerId),
+      snap => {
+        if (!snap.exists()) { navigate('/mgmt-retail-partners', { replace: true }); return }
+        setPartner({ id: snap.id, ...snap.data() } as RetailPartner)
+        setLoading(false)
+      },
+      () => { setError(true); setLoading(false) }
+    )
+    return unsub
+  }, [accountId, partnerId, navigate])
+
+  // Load all partners (for duplicate checking in edit)
+  useEffect(() => {
+    if (!accountId || accountId !== SEW_SMART_ACCOUNT_ID) return
+    const unsub = onSnapshot(
+      collection(db, 'accounts', accountId, 'retailPartners'),
+      snap => setAllPartners(snap.docs.map(d => ({ id: d.id, ...d.data() } as RetailPartner)))
+    )
+    return unsub
+  }, [accountId])
+
+  // Load visits (reverse chronological)
+  useEffect(() => {
+    if (!accountId || !partnerId || accountId !== SEW_SMART_ACCOUNT_ID) return
+    const q = query(
+      collection(db, 'accounts', accountId, 'retailPartners', partnerId, 'visits'),
+      orderBy('visitDate', 'desc')
+    )
+    const unsub = onSnapshot(q, snap => {
+      setVisits(snap.docs.map(d => ({ id: d.id, ...d.data() } as RetailPartnerVisit)))
+    })
+    return unsub
+  }, [accountId, partnerId])
+
+  function toggleVisitExpand(id: string) {
+    setExpandedVisits(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  if (accountId && accountId !== SEW_SMART_ACCOUNT_ID) return null
+
+  if (loading) {
+    return (
+      <div className="flex justify-center py-16">
+        <div className="w-6 h-6 border-2 border-navy border-t-transparent rounded-full animate-spin" />
+      </div>
+    )
+  }
+
+  if (error || !partner) {
+    return <LoadError onRetry={() => { setError(false); setLoading(true) }} />
+  }
+
+  const overdue = isOverdue(partner.nextFollowUpDate)
+
+  return (
+    <div className="flex flex-col h-full bg-gray-50">
+      {/* Header */}
+      <div className="bg-white border-b border-gray-100 px-4 pt-4 pb-4">
+        <div className="flex items-center gap-3">
+          <button onClick={() => navigate('/mgmt-retail-partners')} className="text-gray-500 hover:text-gray-700">
+            <ArrowLeft size={20} />
+          </button>
+          <div className="flex-1 min-w-0">
+            <h1 className="text-lg font-bold text-gray-900 truncate">{partner.name}</h1>
+            <p className="text-xs text-gray-400 flex items-center gap-1">
+              <MapPin size={10} />
+              {partner.locationName}
+              {partner.shopNumber && ` · ${partner.shopNumber}`}
+            </p>
+          </div>
+          <span className={`flex-shrink-0 text-xs font-medium px-2.5 py-1 rounded-full ${STATUS_COLORS[partner.status]}`}>
+            {partner.status}
+          </span>
+        </div>
+      </div>
+
+      {/* Content */}
+      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+
+        {/* Info card */}
+        <div className="bg-white rounded-2xl shadow-sm p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-gray-700">Retailer Information</h2>
+            <button
+              onClick={() => setShowEditSheet(true)}
+              className="flex items-center gap-1 text-xs text-navy font-medium"
+            >
+              <Pencil size={13} />
+              Edit
+            </button>
+          </div>
+
+          {partner.contactPerson && (
+            <div className="flex items-start gap-2">
+              <User size={15} className="text-gray-400 mt-0.5 flex-shrink-0" />
+              <div>
+                <p className="text-sm text-gray-800">{partner.contactPerson}</p>
+                {partner.contactPersonPosition && (
+                  <p className="text-xs text-gray-400">{partner.contactPersonPosition}</p>
+                )}
+              </div>
+            </div>
+          )}
+          {partner.phone && (
+            <div className="flex items-center gap-2">
+              <Phone size={15} className="text-gray-400 flex-shrink-0" />
+              <a href={`tel:${partner.phone}`} className="text-sm text-navy">{partner.phone}</a>
+            </div>
+          )}
+          {partner.email && (
+            <div className="flex items-center gap-2">
+              <Mail size={15} className="text-gray-400 flex-shrink-0" />
+              <a href={`mailto:${partner.email}`} className="text-sm text-navy truncate">{partner.email}</a>
+            </div>
+          )}
+          {!partner.contactPerson && !partner.phone && !partner.email && (
+            <p className="text-xs text-gray-400">No contact details recorded.</p>
+          )}
+        </div>
+
+        {/* Key dates */}
+        <div className="bg-white rounded-2xl shadow-sm p-4 space-y-3">
+          <h2 className="text-sm font-semibold text-gray-700">Dates & Follow-up</h2>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <p className="text-xs text-gray-400 mb-0.5">Last Visit</p>
+              <p className="text-sm font-medium text-gray-800">{fmtDate(partner.lastVisitDate)}</p>
+            </div>
+            <div>
+              <p className="text-xs text-gray-400 mb-0.5">Next Follow-up</p>
+              <p className={`text-sm font-medium ${overdue ? 'text-red-600' : 'text-gray-800'}`}>
+                {partner.nextFollowUpDate ? fmtDate(partner.nextFollowUpDate) : '—'}
+                {overdue && <span className="text-xs ml-1 text-red-500">(overdue)</span>}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Referral code */}
+        <div className="bg-white rounded-2xl shadow-sm p-4">
+          <h2 className="text-sm font-semibold text-gray-700 mb-2">Referral Code</h2>
+          <div className="bg-gray-50 rounded-xl px-4 py-3 text-center">
+            <p className="text-xl font-mono font-bold text-gray-900 tracking-[0.3em]">{partner.referralCode}</p>
+            <p className="text-xs text-gray-400 mt-1">For future QR code and referral tracking</p>
+          </div>
+        </div>
+
+        {/* Action buttons */}
+        <div className="grid grid-cols-2 gap-3">
+          <button
+            onClick={() => setShowEditSheet(true)}
+            className="flex items-center justify-center gap-2 bg-white border border-gray-200 rounded-xl py-3 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors shadow-sm"
+          >
+            <Pencil size={15} />
+            Edit Details
+          </button>
+          <button
+            onClick={() => setShowAddVisit(true)}
+            className="flex items-center justify-center gap-2 bg-navy text-white rounded-xl py-3 text-sm font-semibold hover:bg-navy/90 transition-colors shadow-sm"
+          >
+            <Plus size={15} />
+            Add Visit
+          </button>
+        </div>
+
+        {/* Visit history */}
+        <div>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-semibold text-gray-700">
+              Visit History
+              {visits.length > 0 && (
+                <span className="ml-2 text-xs font-normal text-gray-400">({visits.length})</span>
+              )}
+            </h2>
+          </div>
+
+          {visits.length === 0 ? (
+            <div className="bg-white rounded-2xl shadow-sm py-10 flex flex-col items-center text-center px-4">
+              <FileText size={28} className="text-gray-200 mb-2" />
+              <p className="text-sm text-gray-400">No visits recorded yet</p>
+              <button
+                onClick={() => setShowAddVisit(true)}
+                className="mt-3 text-xs text-navy font-medium"
+              >
+                Record the first visit
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {visits.map((visit, idx) => {
+                const expanded = expandedVisits.has(visit.id)
+                const isFirst = idx === 0
+                return (
+                  <div key={visit.id} className="bg-white rounded-2xl shadow-sm overflow-hidden">
+                    <button
+                      className="w-full px-4 py-3 flex items-start gap-3 text-left"
+                      onClick={() => toggleVisitExpand(visit.id)}
+                    >
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 mb-0.5">
+                          <p className="text-sm font-semibold text-gray-800">
+                            {fmtDate(visit.visitDate)}
+                          </p>
+                          {isFirst && (
+                            <span className="text-xs bg-blue-50 text-blue-600 px-1.5 py-0.5 rounded-md font-medium">Latest</span>
+                          )}
+                        </div>
+                        <p className="text-xs text-gray-400">
+                          Visited by {visit.visitedBy}
+                          {visit.flyersProvided ? ` · ${visit.flyersProvided} flyers` : ''}
+                        </p>
+                        {!expanded && (
+                          <p className="text-xs text-gray-500 mt-1 line-clamp-2">{visit.notes}</p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${STATUS_COLORS[visit.statusAfterVisit as PartnerStatus] ?? 'bg-gray-100 text-gray-600'}`}>
+                          {visit.statusAfterVisit}
+                        </span>
+                        {expanded ? <ChevronUp size={15} className="text-gray-400" /> : <ChevronDown size={15} className="text-gray-400" />}
+                      </div>
+                    </button>
+
+                    {expanded && (
+                      <div className="px-4 pb-4 border-t border-gray-50 pt-3 space-y-3">
+                        <div>
+                          <p className="text-xs font-semibold text-gray-400 mb-1">Visit Notes</p>
+                          <p className="text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">{visit.notes}</p>
+                        </div>
+                        {visit.nextFollowUpDate && (
+                          <div>
+                            <p className="text-xs font-semibold text-gray-400 mb-1">Follow-up Scheduled</p>
+                            <p className="text-sm text-gray-700">{fmtDate(visit.nextFollowUpDate)}</p>
+                          </div>
+                        )}
+                        {visit.createdAt && (
+                          <p className="text-xs text-gray-300">Recorded {fmtDateTime(visit.createdAt.seconds)}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Sheets */}
+      {showEditSheet && (
+        <EditRetailerSheet
+          accountId={accountId!}
+          partner={partner}
+          locations={locations}
+          allPartners={allPartners}
+          onClose={() => setShowEditSheet(false)}
+        />
+      )}
+      {showAddVisit && (
+        <AddVisitSheet
+          accountId={accountId!}
+          partner={partner}
+          onClose={() => setShowAddVisit(false)}
+        />
+      )}
+    </div>
+  )
+}
