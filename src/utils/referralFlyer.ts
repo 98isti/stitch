@@ -120,7 +120,7 @@ export async function generateReferralPdf(
       color: { dark: '#1C0D0D', light: '#FFFFFF' },
     })
     const qrBase64 = qrDataUrl.split(',')[1]
-    const qrBytes  = Buffer.from(qrBase64, 'base64')
+    const qrBytes  = Uint8Array.from(atob(qrBase64), ch => ch.charCodeAt(0))
     const qrImage  = await out.embedPng(qrBytes)
 
     // Auto-shrink retailer name if it would exceed the available width
