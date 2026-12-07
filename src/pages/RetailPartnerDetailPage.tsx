@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
-  collection, doc, onSnapshot, query, orderBy,
+  collection, doc, onSnapshot, query, orderBy, where,
   writeBatch, serverTimestamp, updateDoc, getDocs
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'
@@ -17,6 +17,13 @@ import type { RetailPartner, PartnerStatus } from './RetailPartnersPage'
 
 // ─── Feature restricted to Sew Smart account ───────────────────────────────
 const SEW_SMART_ACCOUNT_ID = 'Sz8gXYRx0OTLEDPchb2yi7FIReL2'
+
+interface ReferralPerf {
+  totalOrders: number
+  totalRevenue: number
+  totalDiscounts: number
+  lastReferralDate: string | null
+}
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 interface RetailPartnerVisit {
@@ -529,6 +536,8 @@ export default function RetailPartnerDetailPage() {
   const [showAddVisit, setShowAddVisit] = useState(false)
   const [showPrintDialog, setShowPrintDialog] = useState(false)
   const [expandedVisits, setExpandedVisits] = useState<Set<string>>(new Set())
+  const [perf, setPerf] = useState<ReferralPerf | null>(null)
+  const [perfLoading, setPerfLoading] = useState(false)
 
   // Redirect if wrong account
   useEffect(() => {
@@ -575,6 +584,34 @@ export default function RetailPartnerDetailPage() {
       setVisits(snap.docs.map(d => ({ id: d.id, ...d.data() } as RetailPartnerVisit)))
     })
     return unsub
+  }, [accountId, partnerId])
+
+  // Load referral performance data from orders
+  useEffect(() => {
+    if (!accountId || !partnerId || accountId !== SEW_SMART_ACCOUNT_ID) return
+    setPerfLoading(true)
+    getDocs(query(
+      collection(db, 'accounts', accountId, 'orders'),
+      where('referralPartnerId', '==', partnerId)
+    )).then(snap => {
+      let totalOrders = 0, totalRevenue = 0, totalDiscounts = 0, lastDate: string | null = null
+      snap.docs.forEach(d => {
+        const o = d.data()
+        const status = (o.status as string) ?? ''
+        if (status === 'Cancelled' || status === 'Voided') return
+        totalOrders++
+        totalRevenue += (o.orderAmount as number) ?? 0
+        totalDiscounts += (o.referralDiscountAmount as number) ?? 0
+        const od = (o.orderDate as string) ?? ''
+        if (od && (!lastDate || od > lastDate)) lastDate = od
+      })
+      setPerf({
+        totalOrders,
+        totalRevenue: Math.round(totalRevenue * 100) / 100,
+        totalDiscounts: Math.round(totalDiscounts * 100) / 100,
+        lastReferralDate: lastDate,
+      })
+    }).catch(() => setPerf(null)).finally(() => setPerfLoading(false))
   }, [accountId, partnerId])
 
   function toggleVisitExpand(id: string) {
@@ -713,8 +750,42 @@ export default function RetailPartnerDetailPage() {
           <h2 className="text-sm font-semibold text-gray-700 mb-2">Referral Code</h2>
           <div className="bg-gray-50 rounded-xl px-4 py-3 text-center">
             <p className="text-xl font-mono font-bold text-gray-900 tracking-[0.3em]">{partner.referralCode}</p>
-            <p className="text-xs text-gray-400 mt-1">For future QR code and referral tracking</p>
+            <p className="text-xs text-gray-400 mt-1">QR code printed on referral flyers</p>
           </div>
+        </div>
+
+        {/* Referral Performance */}
+        <div className="bg-white rounded-2xl shadow-sm p-4">
+          <h2 className="text-sm font-semibold text-gray-700 mb-3">Referral Performance</h2>
+          {perfLoading ? (
+            <div className="flex justify-center py-4">
+              <div className="w-5 h-5 border-2 border-navy border-t-transparent rounded-full animate-spin" />
+            </div>
+          ) : perf && perf.totalOrders > 0 ? (
+            <div className="grid grid-cols-2 gap-3">
+              <div className="bg-purple-50 rounded-xl px-3 py-3 text-center">
+                <p className="text-2xl font-bold text-purple-800">{perf.totalOrders}</p>
+                <p className="text-xs text-purple-500 mt-0.5">Referred orders</p>
+              </div>
+              <div className="bg-purple-50 rounded-xl px-3 py-3 text-center">
+                <p className="text-2xl font-bold text-purple-800">${perf.totalRevenue.toFixed(2)}</p>
+                <p className="text-xs text-purple-500 mt-0.5">Total revenue</p>
+              </div>
+              <div className="bg-gray-50 rounded-xl px-3 py-3 text-center">
+                <p className="text-xl font-bold text-gray-700">${perf.totalDiscounts.toFixed(2)}</p>
+                <p className="text-xs text-gray-400 mt-0.5">Discounts given</p>
+              </div>
+              <div className="bg-gray-50 rounded-xl px-3 py-3 text-center">
+                <p className="text-sm font-semibold text-gray-700">{perf.lastReferralDate ? fmtDate(perf.lastReferralDate) : '—'}</p>
+                <p className="text-xs text-gray-400 mt-0.5">Last referral</p>
+              </div>
+            </div>
+          ) : (
+            <div className="py-4 text-center">
+              <p className="text-sm text-gray-400">No referrals yet</p>
+              <p className="text-xs text-gray-300 mt-1">Orders using this retailer’s code will appear here</p>
+            </div>
+          )}
         </div>
 
         {/* Action buttons */}

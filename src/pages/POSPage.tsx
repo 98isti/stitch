@@ -24,6 +24,16 @@ import { useStaff } from '../context/StaffContext'
 import type { SaleItem } from '../types/sale'
 import { totalPieceCount } from '../types/sale'  // itemEffectivePrice available if needed
 
+// ─── Referral constants (Sew Smart only) ────────────────────────────────────
+const SEW_SMART_ACCOUNT_ID = 'Sz8gXYRx0OTLEDPchb2yi7FIReL2'
+interface AppliedReferral {
+  partnerId: string
+  partnerName: string
+  partnerLocationName: string
+  partnerLocationId: string
+  referralCode: string
+}
+
 interface Customer {
   id: string
   firstName: string
@@ -87,6 +97,13 @@ async function saveOrder({
   servedBy,
   voucherCode,
   voucherDeduction,
+  referralPartnerId,
+  referralCode,
+  referralPartnerName,
+  referralPartnerLocationId,
+  referralPartnerLocationName,
+  referralDiscountPercent,
+  referralDiscountAmount,
 }: {
   accountId: string
   locationId: string
@@ -108,6 +125,13 @@ async function saveOrder({
   servedBy?: string
   voucherCode?: string
   voucherDeduction?: number
+  referralPartnerId?: string
+  referralCode?: string
+  referralPartnerName?: string
+  referralPartnerLocationId?: string
+  referralPartnerLocationName?: string
+  referralDiscountPercent?: number
+  referralDiscountAmount?: number
 }): Promise<{ orderNumber: string; orderId: string; barcode: string }> {
   const counterRef = doc(db, 'accounts', accountId, 'orderCounters', locationId)
   const ordersRef = collection(db, 'accounts', accountId, 'orders')
@@ -161,6 +185,15 @@ async function saveOrder({
       createdAt: serverTimestamp(),
       ...(servedBy ? { servedBy } : {}),
       ...(voucherDeduction && voucherDeduction > 0 ? { voucherCode, voucherDeduction } : {}),
+      ...(referralPartnerId ? {
+        referralPartnerId,
+        referralCode,
+        referralPartnerName,
+        referralPartnerLocationId,
+        referralPartnerLocationName,
+        referralDiscountPercent,
+        referralDiscountAmount: Math.round((referralDiscountAmount ?? 0) * 100) / 100,
+      } : {}),
     })
   })
 
@@ -594,6 +627,50 @@ export default function POSPage() {
   const [pendingVoucher, setPendingVoucher] = useState<ActiveVoucher | null>(null)   // found, not yet applied
   const [appliedVoucher, setAppliedVoucher] = useState<ActiveVoucher | null>(null)  // applied to this sale
 
+  // ── Referral helpers (Sew Smart only) ─────────────────────────────────────────────
+  async function lookupReferralCode(code: string) {
+    const cleanCode = code.trim().toUpperCase()
+    if (!cleanCode) return
+    // Already applied — no-op
+    if (appliedReferral?.referralCode === cleanCode) {
+      setShowReferralEntry(false)
+      return
+    }
+    setReferralLooking(true)
+    setReferralError('')
+    try {
+      const snap = await getDocs(query(
+        collection(db, 'accounts', SEW_SMART_ACCOUNT_ID, 'retailPartners'),
+        where('referralCode', '==', cleanCode)
+      ))
+      if (snap.empty) {
+        setReferralError('Invalid referral code — no retailer found.')
+        return
+      }
+      const d = snap.docs[0]
+      const p = d.data() as { name: string; locationName: string; locationId: string; referralCode: string }
+      applyReferral({ partnerId: d.id, partnerName: p.name, partnerLocationName: p.locationName, partnerLocationId: p.locationId, referralCode: p.referralCode })
+    } catch {
+      setReferralError('Could not validate referral code. Try again.')
+    } finally {
+      setReferralLooking(false)
+    }
+  }
+
+  function applyReferral(ref: AppliedReferral) {
+    // Replace any existing discount with the 10% referral discount
+    setAppliedReferral(ref)
+    setDiscount({ type: 'percent', value: 10 })
+    setShowReferralEntry(false)
+    setReferralCodeInput('')
+    setReferralError('')
+  }
+
+  function removeReferral() {
+    setAppliedReferral(null)
+    setDiscount(null)
+  }
+
   async function checkVoucherForPhone(phone: string) {
     if (!accountId || !phone) return
     try {
@@ -623,6 +700,12 @@ export default function POSPage() {
   const [showSplit, setShowSplit] = useState(false)
   const [showScanner, setShowScanner] = useState(false)
   const [scannedOrderId, setScannedOrderId] = useState<string | null>(null)
+  // Referral state (Sew Smart only)
+  const [appliedReferral, setAppliedReferral] = useState<AppliedReferral | null>(null)
+  const [showReferralEntry, setShowReferralEntry] = useState(false)
+  const [referralCodeInput, setReferralCodeInput] = useState('')
+  const [referralLooking, setReferralLooking] = useState(false)
+  const [referralError, setReferralError] = useState('')
   const [showDrawerSuccess, setShowDrawerSuccess] = useState(false)
   const printer = usePrinter()
   const [saving, setSaving] = useState(false)
@@ -709,6 +792,7 @@ export default function POSPage() {
     clearPersistedSale()
     setPendingVoucher(null)
     setAppliedVoucher(null)
+    setAppliedReferral(null)
     setCalMonth(() => { const d = new Date(); return { year: d.getFullYear(), month: d.getMonth() } })
   }
 
@@ -797,6 +881,15 @@ export default function POSPage() {
         servedBy: staff?.name || undefined,
         voucherCode: appliedVoucher?.code,
         voucherDeduction: voucherDeduction > 0 ? voucherDeduction : undefined,
+        ...(appliedReferral ? {
+          referralPartnerId: appliedReferral.partnerId,
+          referralCode: appliedReferral.referralCode,
+          referralPartnerName: appliedReferral.partnerName,
+          referralPartnerLocationId: appliedReferral.partnerLocationId,
+          referralPartnerLocationName: appliedReferral.partnerLocationName,
+          referralDiscountPercent: 10,
+          referralDiscountAmount: discountAmount,
+        } : {}),
       })
       if (appliedVoucher && voucherDeduction > 0 && accountId) {
         const newBalance = Math.round((appliedVoucher.balance - voucherDeduction) * 100) / 100
@@ -908,6 +1001,15 @@ export default function POSPage() {
         servedBy: staff?.name || undefined,
         voucherCode: appliedVoucher?.code,
         voucherDeduction: voucherDeduction > 0 ? voucherDeduction : undefined,
+        ...(appliedReferral ? {
+          referralPartnerId: appliedReferral.partnerId,
+          referralCode: appliedReferral.referralCode,
+          referralPartnerName: appliedReferral.partnerName,
+          referralPartnerLocationId: appliedReferral.partnerLocationId,
+          referralPartnerLocationName: appliedReferral.partnerLocationName,
+          referralDiscountPercent: 10,
+          referralDiscountAmount: discountAmount,
+        } : {}),
       })
       if (appliedVoucher && voucherDeduction > 0 && accountId) {
         const newBalance = Math.round((appliedVoucher.balance - voucherDeduction) * 100) / 100
@@ -1189,9 +1291,15 @@ export default function POSPage() {
                   📝 Order Note{orderNote ? ' ✓' : ''}
                 </button>
                 <button onClick={() => { setShowSaleMenu(false); setVoucherInput(''); setVoucherLookupResult('notfound'); setShowVoucherEntry(true) }}
-                  className="w-full flex items-center gap-2.5 px-4 py-3 hover:bg-gray-50 text-gray-600 text-sm font-medium transition-colors">
+                  className="w-full flex items-center gap-2.5 px-4 py-3 hover:bg-gray-50 text-gray-600 text-sm font-medium transition-colors border-b border-gray-50">
                   🎟️ Apply Voucher{appliedVoucher ? ' ✓' : ''}
                 </button>
+                {accountId === SEW_SMART_ACCOUNT_ID && (
+                  <button onClick={() => { setShowSaleMenu(false); setReferralCodeInput(''); setReferralError(''); setShowReferralEntry(true) }}
+                    className="w-full flex items-center gap-2.5 px-4 py-3 hover:bg-gray-50 text-gray-600 text-sm font-medium transition-colors">
+                    🏷️ Referral Code{appliedReferral ? ' ✓' : ''}
+                  </button>
+                )}
               </div>
             </>
           )}
@@ -1326,6 +1434,20 @@ export default function POSPage() {
               <span className="flex-1 text-xs font-medium text-green-800">Voucher applied — -${voucherDeduction.toFixed(2)}</span>
               <button onClick={() => { setAppliedVoucher(null); setPendingVoucher(appliedVoucher) }}
                 className="text-xs font-medium text-green-600 hover:text-green-800 px-1">Remove</button>
+            </div>
+          )}
+
+          {/* Referral discount banner */}
+          {appliedReferral && (
+            <div className="w-full bg-purple-50 border border-purple-200 rounded-xl px-3 py-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs font-semibold text-purple-800">🏷️ Referral discount applied — 10%</p>
+                  <p className="text-xs text-purple-600 mt-0.5 truncate">{appliedReferral.partnerName} · {appliedReferral.partnerLocationName}</p>
+                  <p className="text-xs font-mono text-purple-500 mt-0.5 tracking-widest">{appliedReferral.referralCode}</p>
+                </div>
+                <button onClick={removeReferral} className="text-xs font-medium text-purple-500 hover:text-purple-800 px-1 shrink-0 mt-0.5">Remove</button>
+              </div>
             </div>
           )}
 
@@ -1586,48 +1708,64 @@ export default function POSPage() {
             onClick={e => e.stopPropagation()}>
             <div className="w-10 h-1 bg-gray-200 rounded-full mx-auto mb-4" />
             <h3 className="text-center font-bold text-gray-900 text-base mb-4 px-4">Apply Discount</h3>
-            <div className="flex gap-2 px-6 mb-4">
-              <button onClick={() => setDiscountType('percent')}
-                className={`flex-1 py-2 rounded-xl text-sm font-semibold transition-colors ${discountType === 'percent' ? 'bg-navy text-white' : 'bg-gray-100 text-gray-600'}`}>
-                %
-              </button>
-              <button onClick={() => setDiscountType('flat')}
-                className={`flex-1 py-2 rounded-xl text-sm font-semibold transition-colors ${discountType === 'flat' ? 'bg-navy text-white' : 'bg-gray-100 text-gray-600'}`}>
-                $ Flat
-              </button>
-            </div>
-            {discountType === 'percent' && (
-              <div className="flex gap-2 px-6 mb-4">
-                {[10, 20, 50].map(p => (
-                  <button key={p}
-                    onClick={() => { setDiscount({ type: 'percent', value: p }); setShowDiscountSheet(false) }}
-                    className="flex-1 py-3 rounded-xl bg-tan/30 hover:bg-tan/50 text-navy font-bold text-lg transition-colors">
-                    {p}%
-                  </button>
-                ))}
-              </div>
-            )}
-            <div className="px-6 mb-4">
-              <input type="number" value={discountInput} onChange={e => setDiscountInput(e.target.value)}
-                placeholder={discountType === 'percent' ? 'Custom %' : 'Custom $'}
-                className="w-full border border-gray-200 rounded-xl px-4 py-3 text-center text-lg font-semibold focus:outline-none focus:border-navy" />
-            </div>
-            <div className="flex gap-2 px-6">
-              {discount && (
-                <button onClick={() => { setDiscount(null); setDiscountInput(''); setShowDiscountSheet(false) }}
-                  className="flex-1 py-3 rounded-xl bg-red-50 text-red-500 font-semibold text-sm">
-                  Remove
+            {appliedReferral ? (
+              <div className="px-6 mb-4">
+                <div className="bg-purple-50 border border-purple-200 rounded-xl px-4 py-3 text-center">
+                  <p className="text-sm font-semibold text-purple-800">🏷️ Referral discount active (10%)</p>
+                  <p className="text-xs text-purple-600 mt-1">{appliedReferral.partnerName} · {appliedReferral.partnerLocationName}</p>
+                  <p className="text-xs text-purple-500 mt-0.5">Remove the referral to apply a different discount.</p>
+                </div>
+                <button onClick={() => { removeReferral(); setShowDiscountSheet(false) }}
+                  className="w-full mt-3 py-3 rounded-xl bg-red-50 border border-red-200 text-red-500 font-semibold text-sm">
+                  Remove Referral Discount
                 </button>
-              )}
-              <button onClick={() => {
-                const v = parseFloat(discountInput)
-                if (v > 0) setDiscount({ type: discountType, value: v })
-                setShowDiscountSheet(false)
-              }}
-                className="flex-1 py-3 rounded-xl bg-navy text-white font-semibold text-sm">
-                Apply
-              </button>
-            </div>
+              </div>
+            ) : (
+              <>
+                <div className="flex gap-2 px-6 mb-4">
+                  <button onClick={() => setDiscountType('percent')}
+                    className={`flex-1 py-2 rounded-xl text-sm font-semibold transition-colors ${discountType === 'percent' ? 'bg-navy text-white' : 'bg-gray-100 text-gray-600'}`}>
+                    %
+                  </button>
+                  <button onClick={() => setDiscountType('flat')}
+                    className={`flex-1 py-2 rounded-xl text-sm font-semibold transition-colors ${discountType === 'flat' ? 'bg-navy text-white' : 'bg-gray-100 text-gray-600'}`}>
+                    $ Flat
+                  </button>
+                </div>
+                {discountType === 'percent' && (
+                  <div className="flex gap-2 px-6 mb-4">
+                    {[10, 20, 50].map(p => (
+                      <button key={p}
+                        onClick={() => { setDiscount({ type: 'percent', value: p }); setShowDiscountSheet(false) }}
+                        className="flex-1 py-3 rounded-xl bg-tan/30 hover:bg-tan/50 text-navy font-bold text-lg transition-colors">
+                        {p}%
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="px-6 mb-4">
+                  <input type="number" value={discountInput} onChange={e => setDiscountInput(e.target.value)}
+                    placeholder={discountType === 'percent' ? 'Custom %' : 'Custom $'}
+                    className="w-full border border-gray-200 rounded-xl px-4 py-3 text-center text-lg font-semibold focus:outline-none focus:border-navy" />
+                </div>
+                <div className="flex gap-2 px-6">
+                  {discount && (
+                    <button onClick={() => { setDiscount(null); setDiscountInput(''); setShowDiscountSheet(false) }}
+                      className="flex-1 py-3 rounded-xl bg-red-50 text-red-500 font-semibold text-sm">
+                      Remove
+                    </button>
+                  )}
+                  <button onClick={() => {
+                    const v = parseFloat(discountInput)
+                    if (v > 0) setDiscount({ type: discountType, value: v })
+                    setShowDiscountSheet(false)
+                  }}
+                    className="flex-1 py-3 rounded-xl bg-navy text-white font-semibold text-sm">
+                    Apply
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -1644,11 +1782,57 @@ export default function POSPage() {
         </div>
       )}
 
+      {/* Referral Code Entry Sheet */}
+      {showReferralEntry && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center" onClick={() => setShowReferralEntry(false)}>
+          <div className="absolute inset-0 bg-black/30" />
+          <div className="relative z-10 bg-white rounded-t-3xl w-full max-w-sm pb-10 pt-4 shadow-2xl"
+            onClick={e => e.stopPropagation()}>
+            <div className="w-10 h-1 bg-gray-200 rounded-full mx-auto mb-4" />
+            <h3 className="text-center font-bold text-gray-900 text-base mb-4 px-4">🏷️ Referral Code</h3>
+            <div className="px-6 mb-4 flex gap-2">
+              <input
+                value={referralCodeInput}
+                onChange={e => { setReferralCodeInput(e.target.value.toUpperCase()); setReferralError('') }}
+                placeholder="Enter code (e.g. SVT7K5N)"
+                autoFocus
+                maxLength={7}
+                className="flex-1 border border-gray-200 rounded-xl px-4 py-3 text-sm font-mono tracking-widest focus:outline-none focus:border-navy uppercase"
+              />
+              <button onClick={() => lookupReferralCode(referralCodeInput)}
+                disabled={referralCodeInput.trim().length < 7 || referralLooking}
+                className="px-4 py-3 rounded-xl bg-navy text-white text-sm font-semibold disabled:opacity-40">
+                {referralLooking ? '…' : 'Find'}
+              </button>
+            </div>
+            {referralError && (
+              <p className="text-center text-sm text-red-500 mb-4 px-6">{referralError}</p>
+            )}
+            {appliedReferral && (
+              <div className="mx-6 mb-4 p-4 bg-purple-50 border border-purple-200 rounded-xl">
+                <p className="text-sm font-semibold text-purple-900">{appliedReferral.partnerName}</p>
+                <p className="text-xs text-purple-600 mt-0.5">{appliedReferral.partnerLocationName}</p>
+                <p className="text-xs font-mono text-purple-500 mt-0.5 tracking-widest">{appliedReferral.referralCode}</p>
+                <p className="text-sm font-bold text-purple-800 mt-2">10% discount applied ✓</p>
+                <button onClick={() => { removeReferral(); setShowReferralEntry(false) }}
+                  className="w-full mt-3 py-2.5 rounded-xl border border-red-200 text-red-500 font-semibold text-sm">
+                  Remove Referral
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* QR Scanner */}
       {showScanner && accountId && (
         <ScanOrderSheet
           accountId={accountId}
           onFound={orderId => { setShowScanner(false); setScannedOrderId(orderId) }}
+          onReferralScanned={accountId === SEW_SMART_ACCOUNT_ID ? async (code) => {
+            setShowScanner(false)
+            await lookupReferralCode(code)
+          } : undefined}
           onClose={() => setShowScanner(false)}
         />
       )}
