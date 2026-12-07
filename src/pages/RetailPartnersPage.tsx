@@ -10,8 +10,9 @@ import { useNavigate } from 'react-router-dom'
 import LoadError from '../components/LoadError'
 import {
   ArrowLeft, Plus, Search, X, ChevronRight,
-  MapPin, Calendar, AlertCircle, Store
+  MapPin, Calendar, AlertCircle, Store, Printer, CheckSquare, Square
 } from 'lucide-react'
+import { generateReferralPdf, downloadOrSharePdf, getFlyerFilename } from '../utils/referralFlyer'
 
 // ─── Feature restricted to Sew Smart account ───────────────────────────────
 const SEW_SMART_ACCOUNT_ID = 'Sz8gXYRx0OTLEDPchb2yi7FIReL2'
@@ -344,6 +345,101 @@ function AddEditRetailerSheet({
   )
 }
 
+// ─── Bulk Print Dialog ──────────────────────────────────────────────────────
+interface BulkPrintDialogProps {
+  retailers: RetailPartner[]
+  onClose: () => void
+  onDone: () => void
+}
+
+function BulkPrintDialog({ retailers, onClose, onDone }: BulkPrintDialogProps) {
+  const [sheetsEach, setSheetsEach] = useState(2)
+  const [generating, setGenerating] = useState(false)
+  const [error, setError] = useState('')
+
+  async function handleGenerate() {
+    setGenerating(true)
+    setError('')
+    try {
+      const payload = retailers.map(r => ({
+        name: r.name,
+        locationName: r.locationName,
+        referralCode: r.referralCode,
+      }))
+      const pdfBytes = await generateReferralPdf(payload, sheetsEach)
+      await downloadOrSharePdf(pdfBytes, getFlyerFilename(payload))
+      onDone()
+    } catch (e) {
+      console.error(e)
+      setError('Failed to generate PDF. Please try again.')
+    } finally {
+      setGenerating(false)
+    }
+  }
+
+  const totalSheets  = retailers.length * sheetsEach
+  const totalFlyers  = totalSheets * 3
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center" onClick={e => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="bg-white w-full max-w-lg rounded-t-2xl">
+        <div className="flex items-center justify-between px-4 py-4 border-b border-gray-100">
+          <div>
+            <h2 className="text-base font-semibold text-gray-900">Bulk Print Flyers</h2>
+            <p className="text-xs text-gray-400">{retailers.length} retailer{retailers.length !== 1 ? 's' : ''} selected</p>
+          </div>
+          <button onClick={onClose} className="p-1 text-gray-400 hover:text-gray-600"><X size={20} /></button>
+        </div>
+
+        <div className="px-4 py-4 space-y-4">
+          {error && (
+            <div className="bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-sm text-red-700">{error}</div>
+          )}
+
+          {/* Retailer list preview */}
+          <div className="bg-gray-50 rounded-xl px-4 py-3 space-y-1 max-h-40 overflow-y-auto">
+            {retailers.map(r => (
+              <div key={r.id} className="flex items-center justify-between">
+                <span className="text-sm text-gray-800 truncate">{r.name}</span>
+                <span className="text-xs font-mono text-gray-400 ml-2">{r.referralCode}</span>
+              </div>
+            ))}
+          </div>
+
+          {/* Sheets per retailer */}
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-2">A4 Sheets per Retailer</label>
+            <div className="flex items-center gap-4">
+              <button onClick={() => setSheetsEach(s => Math.max(1, s - 1))} className="w-10 h-10 border border-gray-200 rounded-xl text-gray-700 font-bold text-lg flex items-center justify-center hover:bg-gray-50">−</button>
+              <span className="text-2xl font-bold text-gray-900 w-10 text-center">{sheetsEach}</span>
+              <button onClick={() => setSheetsEach(s => Math.min(50, s + 1))} className="w-10 h-10 border border-gray-200 rounded-xl text-gray-700 font-bold text-lg flex items-center justify-center hover:bg-gray-50">+</button>
+            </div>
+          </div>
+
+          {/* Summary */}
+          <div className="bg-blue-50 rounded-xl px-4 py-3">
+            <p className="text-sm text-blue-800">
+              <strong>{retailers.length} retailers × {sheetsEach} sheets</strong> → {totalSheets * 2} pages → <strong>{totalFlyers} flyers</strong>
+            </p>
+            <p className="text-xs text-blue-500 mt-0.5">Retailers are grouped — one PDF, all flyers together</p>
+          </div>
+        </div>
+
+        <div className="px-4 pb-5 pt-2">
+          <button
+            onClick={handleGenerate}
+            disabled={generating}
+            className="w-full bg-navy text-white rounded-xl py-3 text-sm font-semibold disabled:opacity-60 hover:bg-navy/90 transition-colors flex items-center justify-center gap-2"
+          >
+            <Printer size={16} />
+            {generating ? 'Generating PDF…' : 'Generate PDF'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ─── Main Page ───────────────────────────────────────────────────────────────
 export default function RetailPartnersPage() {
   const { accountId } = useAuth()
@@ -358,6 +454,9 @@ export default function RetailPartnersPage() {
   const [followUpFilter, setFollowUpFilter] = useState<'all' | 'due'>('all')
   const [showAddSheet, setShowAddSheet] = useState(false)
   const [levelFilter, setLevelFilter] = useState<string>('all')
+  const [bulkPrintMode, setBulkPrintMode] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [showBulkPrintDialog, setShowBulkPrintDialog] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
 
   // Redirect if wrong account
@@ -443,17 +542,45 @@ export default function RetailPartnersPage() {
       {/* Header */}
       <div className="bg-white border-b border-gray-100 px-4 pt-4 pb-3">
         <div className="flex items-center gap-3 mb-3">
-          <button onClick={() => navigate('/mgmt-more')} className="text-gray-500 hover:text-gray-700">
+          <button onClick={() => { if (bulkPrintMode) { setBulkPrintMode(false); setSelectedIds(new Set()) } else navigate('/mgmt-more') }} className="text-gray-500 hover:text-gray-700">
             <ArrowLeft size={20} />
           </button>
-          <h1 className="text-lg font-bold text-gray-900 flex-1">Retail Partnerships</h1>
-          <button
-            onClick={() => setShowAddSheet(true)}
-            className="flex items-center gap-1.5 bg-navy text-white px-3 py-2 rounded-xl text-sm font-medium"
-          >
-            <Plus size={16} />
-            Add
-          </button>
+          <h1 className="text-lg font-bold text-gray-900 flex-1">
+            {bulkPrintMode ? 'Select Retailers' : 'Retail Partnerships'}
+          </h1>
+          {!bulkPrintMode && (
+            <>
+              <button
+                onClick={() => setBulkPrintMode(true)}
+                className="flex items-center gap-1 text-gray-500 hover:text-gray-700 px-2 py-1.5 rounded-xl border border-gray-200 text-sm"
+                title="Bulk Print"
+              >
+                <Printer size={16} />
+              </button>
+              <button
+                onClick={() => setShowAddSheet(true)}
+                className="flex items-center gap-1.5 bg-navy text-white px-3 py-2 rounded-xl text-sm font-medium"
+              >
+                <Plus size={16} />
+                Add
+              </button>
+            </>
+          )}
+          {bulkPrintMode && (
+            <button
+              onClick={() => {
+                const allVisible = filtered.every(p => selectedIds.has(p.id))
+                if (allVisible) {
+                  setSelectedIds(new Set())
+                } else {
+                  setSelectedIds(new Set(filtered.map(p => p.id)))
+                }
+              }}
+              className="text-xs text-navy font-medium px-3 py-1.5 border border-navy rounded-xl"
+            >
+              {filtered.every(p => selectedIds.has(p.id)) ? 'Deselect All' : 'Select All'}
+            </button>
+          )}
         </div>
 
         {/* Location selector */}
@@ -584,18 +711,41 @@ export default function RetailPartnersPage() {
             {filtered.map(partner => {
               const overdue = isOverdue(partner.nextFollowUpDate)
               const dueToday = isDueToday(partner.nextFollowUpDate)
+              const isSelected = selectedIds.has(partner.id)
               return (
                 <button
                   key={partner.id}
-                  onClick={() => navigate(`/mgmt-retail-partners/${partner.id}`)}
-                  className="w-full bg-white rounded-2xl shadow-sm px-4 py-4 text-left flex items-center gap-3 hover:bg-gray-50 transition-colors"
+                  onClick={() => {
+                    if (bulkPrintMode) {
+                      setSelectedIds(prev => {
+                        const next = new Set(prev)
+                        if (next.has(partner.id)) next.delete(partner.id)
+                        else next.add(partner.id)
+                        return next
+                      })
+                    } else {
+                      navigate(`/mgmt-retail-partners/${partner.id}`)
+                    }
+                  }}
+                  className={`w-full bg-white rounded-2xl shadow-sm px-4 py-4 text-left flex items-center gap-3 hover:bg-gray-50 transition-colors ${
+                    bulkPrintMode && isSelected ? 'ring-2 ring-navy/40' : ''
+                  }`}
                 >
+                  {bulkPrintMode && (
+                    <div className="flex-shrink-0">
+                      {isSelected
+                        ? <CheckSquare size={20} className="text-navy" />
+                        : <Square size={20} className="text-gray-300" />}
+                    </div>
+                  )}
                   <div className="flex-1 min-w-0">
                     <div className="flex items-start justify-between gap-2 mb-1.5">
                       <p className="text-sm font-semibold text-gray-900 truncate">{partner.name}</p>
-                      <span className={`flex-shrink-0 text-xs font-medium px-2 py-0.5 rounded-full ${STATUS_COLORS[partner.status]}`}>
-                        {partner.status}
-                      </span>
+                      {!bulkPrintMode && (
+                        <span className={`flex-shrink-0 text-xs font-medium px-2 py-0.5 rounded-full ${STATUS_COLORS[partner.status]}`}>
+                          {partner.status}
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center gap-1 text-xs text-gray-400 mb-0.5">
                       <MapPin size={11} />
@@ -606,27 +756,52 @@ export default function RetailPartnersPage() {
                     {partner.nearbyLandmark && (
                       <p className="text-xs text-gray-400 mb-0.5">Near {partner.nearbyLandmark}</p>
                     )}
-                    <div className="flex items-center gap-4 text-xs text-gray-400">
-                      <span>Last visit: {fmtDate(partner.lastVisitDate)}</span>
-                      {partner.nextFollowUpDate && (
-                        <span className={`flex items-center gap-1 ${
-                          overdue ? 'text-red-500 font-medium' : dueToday ? 'text-orange-500 font-medium' : ''
-                        }`}>
-                          {(overdue || dueToday) && <AlertCircle size={11} />}
-                          <Calendar size={11} />
-                          {overdue ? 'Overdue: ' : dueToday ? 'Due today: ' : 'Follow-up: '}
-                          {fmtDate(partner.nextFollowUpDate)}
-                        </span>
-                      )}
-                    </div>
+                    {!bulkPrintMode && (
+                      <div className="flex items-center gap-4 text-xs text-gray-400">
+                        <span>Last visit: {fmtDate(partner.lastVisitDate)}</span>
+                        {partner.nextFollowUpDate && (
+                          <span className={`flex items-center gap-1 ${
+                            overdue ? 'text-red-500 font-medium' : dueToday ? 'text-orange-500 font-medium' : ''
+                          }`}>
+                            {(overdue || dueToday) && <AlertCircle size={11} />}
+                            <Calendar size={11} />
+                            {overdue ? 'Overdue: ' : dueToday ? 'Due today: ' : 'Follow-up: '}
+                            {fmtDate(partner.nextFollowUpDate)}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  <ChevronRight size={16} className="text-gray-300 flex-shrink-0" />
+                  {!bulkPrintMode && <ChevronRight size={16} className="text-gray-300 flex-shrink-0" />}
                 </button>
               )
             })}
           </div>
         )}
       </div>
+
+      {/* Bulk Print Bottom Bar */}
+      {bulkPrintMode && (
+        <div className="bg-white border-t border-gray-100 px-4 py-3 safe-pb">
+          <button
+            disabled={selectedIds.size === 0}
+            onClick={() => setShowBulkPrintDialog(true)}
+            className="w-full bg-navy text-white rounded-xl py-3 text-sm font-semibold disabled:opacity-40 flex items-center justify-center gap-2"
+          >
+            <Printer size={16} />
+            Print {selectedIds.size > 0 ? `${selectedIds.size} Retailer${selectedIds.size !== 1 ? 's' : ''}` : 'Selected'}
+          </button>
+        </div>
+      )}
+
+      {/* Bulk Print Dialog */}
+      {showBulkPrintDialog && (
+        <BulkPrintDialog
+          retailers={partners.filter(p => selectedIds.has(p.id))}
+          onClose={() => setShowBulkPrintDialog(false)}
+          onDone={() => { setShowBulkPrintDialog(false); setBulkPrintMode(false); setSelectedIds(new Set()) }}
+        />
+      )}
 
       {/* Add Retailer Sheet */}
       {showAddSheet && activeLocation && (

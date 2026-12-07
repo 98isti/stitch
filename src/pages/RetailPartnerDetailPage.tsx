@@ -10,8 +10,9 @@ import { useNavigate, useParams } from 'react-router-dom'
 import LoadError from '../components/LoadError'
 import {
   ArrowLeft, Pencil, Plus, Phone, Mail, MapPin,
-  User, FileText, X, ChevronDown, ChevronUp, Layers, Navigation
+  User, FileText, X, ChevronDown, ChevronUp, Layers, Navigation, Printer
 } from 'lucide-react'
+import { generateReferralPdf, downloadOrSharePdf, getFlyerFilename } from '../utils/referralFlyer'
 import type { RetailPartner, PartnerStatus } from './RetailPartnersPage'
 
 // ─── Feature restricted to Sew Smart account ───────────────────────────────
@@ -410,6 +411,108 @@ function AddVisitSheet({ accountId, partner, onClose }: AddVisitSheetProps) {
   )
 }
 
+// ─── Print Flyers Dialog ────────────────────────────────────────────────────
+interface PrintFlyersDialogProps {
+  partner: RetailPartner
+  onClose: () => void
+}
+
+function PrintFlyersDialog({ partner, onClose }: PrintFlyersDialogProps) {
+  const [sheets, setSheets] = useState(5)
+  const [generating, setGenerating] = useState(false)
+  const [error, setError] = useState('')
+
+  async function handleGenerate() {
+    setGenerating(true)
+    setError('')
+    try {
+      const retailers = [{
+        name: partner.name,
+        locationName: partner.locationName,
+        referralCode: partner.referralCode,
+      }]
+      const pdfBytes = await generateReferralPdf(retailers, sheets)
+      await downloadOrSharePdf(pdfBytes, getFlyerFilename(retailers))
+      onClose()
+    } catch (e) {
+      console.error(e)
+      setError('Failed to generate PDF. Please try again.')
+    } finally {
+      setGenerating(false)
+    }
+  }
+
+  const totalFlyers = sheets * 3
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="bg-white w-full max-w-lg rounded-t-2xl">
+        <div className="flex items-center justify-between px-4 py-4 border-b border-gray-100">
+          <div>
+            <h2 className="text-base font-semibold text-gray-900">Print Referral Flyers</h2>
+            <p className="text-xs text-gray-400">{partner.name} · {partner.locationName}</p>
+          </div>
+          <button onClick={onClose} className="p-1 text-gray-400 hover:text-gray-600"><X size={20} /></button>
+        </div>
+
+        <div className="px-4 py-4 space-y-4">
+          {error && (
+            <div className="bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-sm text-red-700">{error}</div>
+          )}
+
+          {/* Info summary */}
+          <div className="bg-gray-50 rounded-xl px-4 py-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-gray-500">Referral Code</span>
+              <span className="text-sm font-mono font-bold text-gray-900 tracking-widest">{partner.referralCode}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-gray-500">QR Payload</span>
+              <span className="text-xs font-mono text-gray-500">STITCH-REF:{partner.referralCode}</span>
+            </div>
+          </div>
+
+          {/* Sheet quantity */}
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-2">Number of A4 Sheets</label>
+            <div className="flex items-center gap-4">
+              <button
+                onClick={() => setSheets(s => Math.max(1, s - 1))}
+                className="w-10 h-10 border border-gray-200 rounded-xl text-gray-700 font-bold text-lg flex items-center justify-center hover:bg-gray-50"
+              >−</button>
+              <span className="text-2xl font-bold text-gray-900 w-10 text-center">{sheets}</span>
+              <button
+                onClick={() => setSheets(s => Math.min(50, s + 1))}
+                className="w-10 h-10 border border-gray-200 rounded-xl text-gray-700 font-bold text-lg flex items-center justify-center hover:bg-gray-50"
+              >+</button>
+            </div>
+          </div>
+
+          {/* Summary */}
+          <div className="bg-blue-50 rounded-xl px-4 py-3">
+            <p className="text-sm text-blue-800">
+              <strong>{sheets} A4 sheet{sheets !== 1 ? 's' : ''}</strong>
+              {' '}→ {sheets * 2} PDF pages → <strong>{totalFlyers} flyers</strong>
+            </p>
+            <p className="text-xs text-blue-500 mt-0.5">1 sheet = 1 front page + 1 back page (double-sided)</p>
+          </div>
+        </div>
+
+        <div className="px-4 pb-5 pt-2">
+          <button
+            onClick={handleGenerate}
+            disabled={generating}
+            className="w-full bg-navy text-white rounded-xl py-3 text-sm font-semibold disabled:opacity-60 hover:bg-navy/90 transition-colors flex items-center justify-center gap-2"
+          >
+            <Printer size={16} />
+            {generating ? 'Generating PDF…' : 'Generate PDF'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ─── Main Detail Page ────────────────────────────────────────────────────────
 export default function RetailPartnerDetailPage() {
   const { accountId } = useAuth()
@@ -424,6 +527,7 @@ export default function RetailPartnerDetailPage() {
   const [error, setError] = useState(false)
   const [showEditSheet, setShowEditSheet] = useState(false)
   const [showAddVisit, setShowAddVisit] = useState(false)
+  const [showPrintDialog, setShowPrintDialog] = useState(false)
   const [expandedVisits, setExpandedVisits] = useState<Set<string>>(new Set())
 
   // Redirect if wrong account
@@ -630,6 +734,13 @@ export default function RetailPartnerDetailPage() {
             Add Visit
           </button>
         </div>
+        <button
+          onClick={() => setShowPrintDialog(true)}
+          className="w-full flex items-center justify-center gap-2 bg-white border border-gray-200 rounded-xl py-3 text-sm font-medium text-gray-600 hover:bg-gray-50 transition-colors shadow-sm"
+        >
+          <Printer size={15} />
+          Print Referral Flyers
+        </button>
 
         {/* Visit history */}
         <div>
@@ -729,6 +840,12 @@ export default function RetailPartnerDetailPage() {
           accountId={accountId!}
           partner={partner}
           onClose={() => setShowAddVisit(false)}
+        />
+      )}
+      {showPrintDialog && (
+        <PrintFlyersDialog
+          partner={partner}
+          onClose={() => setShowPrintDialog(false)}
         />
       )}
     </div>
