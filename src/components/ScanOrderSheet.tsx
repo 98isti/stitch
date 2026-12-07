@@ -14,10 +14,11 @@ import { db } from '../lib/firebase'
 interface Props {
   accountId: string
   onFound: (orderId: string) => void
+  onReferralScanned?: (code: string) => void
   onClose: () => void
 }
 
-export default function ScanOrderSheet({ accountId, onFound, onClose }: Props) {
+export default function ScanOrderSheet({ accountId, onFound, onReferralScanned, onClose }: Props) {
   const videoRef  = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
@@ -88,6 +89,18 @@ export default function ScanOrderSheet({ accountId, onFound, onClose }: Props) {
     streamRef.current?.getTracks().forEach(t => t.stop())
     setStatus('found')
 
+    // Referral flyer QR code
+    if (barcode.startsWith('STITCH-REF:')) {
+      const code = barcode.slice(11).trim()
+      if (onReferralScanned) {
+        onReferralScanned(code)
+      } else {
+        setErrorMsg('Referral code scanning is not available here.')
+        setStatus('error')
+      }
+      return
+    }
+
     try {
       const ordersRef = collection(db, 'accounts', accountId, 'orders')
       const q = query(ordersRef, where('barcode', '==', barcode))
@@ -133,7 +146,7 @@ export default function ScanOrderSheet({ accountId, onFound, onClose }: Props) {
             {/* Scan line animation */}
             <div className="absolute inset-x-0 top-0 h-0.5 bg-green-400 opacity-80 animate-scan-line" />
           </div>
-          <p className="text-white text-sm font-medium drop-shadow">Point at a receipt QR code</p>
+          <p className="text-white text-sm font-medium drop-shadow">Point at a receipt or referral flyer QR code</p>
         </div>
       )}
 
