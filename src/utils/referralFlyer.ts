@@ -29,7 +29,7 @@ const FLYER_STEP = 281
  * Pixel analysis of master PDF: red text spans x≈130–250pt, centre ≈ 190pt.
  * Right boundary (clothing images) starts at x≈270pt.
  */
-const CENTER_X = 190
+const CENTER_X = 216.5
 
 /**
  * Layout positions within each flyer strip.
@@ -47,9 +47,9 @@ const CENTER_X = 190
  *   Location                                → y_local 149pt
  *   Referral code                           → y_local 157pt
  */
-const ALT_TEXT_LOCAL_Y = 68
-const QR_LOCAL_Y_TOP   = 76
-const QR_SIZE          = 58    // pt ≈ 20.5 mm (within requested 20–25 mm)
+const ALT_TEXT_LOCAL_Y = 78     // moved down 10pt to clear red heading
+const QR_LOCAL_Y_TOP   = 86     // moved down 10pt; bottom stays at 134pt
+const QR_SIZE          = 48    // pt ≈ 17 mm (reduced; bottom edge unchanged at y_local 134)
 const NAME_LOCAL_Y     = 140
 const LOC_LOCAL_Y      = 149
 const CODE_LOCAL_Y     = 157
