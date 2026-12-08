@@ -711,6 +711,18 @@ export default function POSPage() {
   const [saving, setSaving] = useState(false)
   const [success, setSuccess] = useState<{ orderNumber: string; total: number; method: string } | null>(null)
 
+  // Keep the auto-update safety flag current.
+  // window.__STITCH_CART_BUSY__ = true whenever a reload would lose user data.
+  // POSLayout's registered safety check reads this before any automatic reload.
+  useEffect(() => {
+    ;(window as any).__STITCH_CART_BUSY__ = (
+      items.length > 0 ||
+      showPayment ||
+      showSplit ||
+      saving
+    )
+  }, [items, showPayment, showSplit, saving])
+
   const rawTotal = items.reduce((sum, i) => {
     const extrasP = (i.extras ?? []).reduce((s, e) => s + e.price, 0)
     const fabricP = i.fabric?.price ?? 0

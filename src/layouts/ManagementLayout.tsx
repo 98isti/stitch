@@ -7,6 +7,7 @@ import { useManagementNotifications } from '../hooks/useNotifications'
 import { useAuth } from '../context/AuthContext'
 import { useLocations } from '../hooks/useLocations'
 import { useState, useEffect, useRef, type ReactNode } from 'react'
+import { triggerUpdateCheck } from '../lib/autoUpdate'
 
 const NAV = [
   { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -56,10 +57,13 @@ export default function ManagementLayout() {
   useEffect(() => {
     function onVisibilityChange() {
       if (document.visibilityState !== 'visible') return
+      // Data refresh
       const now = Date.now()
       if (now - lastRefreshRef.current < REFRESH_COOLDOWN_MS) return
       lastRefreshRef.current = now
       setRefreshKey(k => k + 1)
+      // Update check — no safety check needed for Management app (no cart state)
+      triggerUpdateCheck()
     }
     document.addEventListener('visibilitychange', onVisibilityChange)
     return () => document.removeEventListener('visibilitychange', onVisibilityChange)

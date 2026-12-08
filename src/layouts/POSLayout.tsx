@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
+import { registerSafetyCheck, triggerUpdateCheck } from '../lib/autoUpdate'
 import { Outlet, useNavigate, useLocation } from 'react-router-dom'
 import { ClipboardList, List, Calendar, MoreHorizontal, LogOut, BarChart2 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
@@ -89,22 +90,22 @@ export default function POSLayout() {
 
   const isPos = location.pathname === '/pos'
 
-  // Auto-update check: fires when screensaver activates.
-  // Fetches /version.json from Cloudflare and reloads if a newer build is available.
-  // Safe to reload during screensaver — app is idle, no transaction in progress.
+  // Register POS safety check: prevent auto-update reloads while the cart has
+  // items, a payment sheet is open, or an order save is in progress.
+  // POSPage writes window.__STITCH_CART_BUSY__ whenever these states change.
+  const safetyCheckRef = useRef<(() => void) | null>(null)
+  useEffect(() => {
+    safetyCheckRef.current = registerSafetyCheck(
+      () => !(window as any).__STITCH_CART_BUSY__
+    )
+    return () => safetyCheckRef.current?.()
+  }, [])
+
+  // Auto-update trigger: when screensaver activates, the POS is idle.
+  // triggerUpdateCheck() will apply a pending update or initiate a fresh check.
   useEffect(() => {
     if (!showScreenSaver) return
-    const check = async () => {
-      try {
-        const res = await fetch('https://stitchapp.com.au/version.json?t=' + Date.now())
-        const { version } = await res.json()
-        const current = (window as any).__STITCH_VERSION__
-        if (current && version !== current) {
-          window.location.href = 'https://stitchapp.com.au'
-        }
-      } catch {}
-    }
-    check()
+    triggerUpdateCheck()
   }, [showScreenSaver])
 
   // Screen saver idle timer
