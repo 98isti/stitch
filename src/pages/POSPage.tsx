@@ -1830,8 +1830,13 @@ export default function POSPage() {
           accountId={accountId}
           onFound={orderId => { setShowScanner(false); setScannedOrderId(orderId) }}
           onReferralScanned={accountId === SEW_SMART_ACCOUNT_ID ? async (code) => {
-            setShowScanner(false)
+            // Lookup BEFORE closing: all state updates (setAppliedReferral, setDiscount,
+            // setShowScanner) land in one React batch → single render → banner appears immediately.
+            // Previously setShowScanner(false) fired first, re-render unmounted the scanner,
+            // then applyReferral's async state updates arrived at low priority in React 18
+            // Concurrent Mode and were deferred until the next user interaction.
             await lookupReferralCode(code)
+            setShowScanner(false)
           } : undefined}
           onClose={() => setShowScanner(false)}
         />
