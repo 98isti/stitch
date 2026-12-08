@@ -7,12 +7,29 @@ import ItemPickerSheet from './ItemPickerSheet'
 import { useCategories } from '../hooks/useCategories'
 import { useItems } from '../hooks/useItems'
 import type { PriceItem } from '../hooks/useItems'
-import { doc, getDoc, updateDoc, serverTimestamp } from 'firebase/firestore'
+import { doc, getDoc, updateDoc, runTransaction, serverTimestamp } from 'firebase/firestore'
 import { db } from '../lib/firebase'
 import { withRetry } from '../lib/withRetry'
+import {
+  hasFinancialItemChanges,
+  computeRevisedFinancials,
+  type FinancialItem,
+} from '../lib/orderFinancials'
 
 interface OrderItem {
-  id: string; garmentId?: string; category: string; name: string; quantity: number; unitPrice: number; note: string
+  id: string
+  garmentId?: string
+  category: string
+  name: string
+  quantity: number
+  unitPrice: number
+  note: string
+  // Chargeable fields (preserved from stored order; not editable in this UI
+  // but must flow through so financial calculations stay accurate)
+  extras?:  Array<{ name: string; price: number }>
+  fabric?:  { name: string; price: number }
+  stains?:  string[]
+  components?: string[]
 }
 
 interface OrderDoc {
@@ -56,51 +73,7 @@ interface OrderDoc {
 
 function isoDate(d: Date) { return d.toLocaleDateString('en-CA') }
 
-/**
- * Returns true when item changes affect financial totals:
- *   - items added or removed
- *   - quantity changed
- *   - unitPrice changed
- *   - chargeable extras changed
- *
- * Item notes and item names are intentionally excluded — they do not
- * affect any financial field and must not trigger financial recalculation.
- */
-function hasFinancialItemChanges(
-  originalItemsJson: string,
-  editedItems: Array<{ id?: string; quantity: number; unitPrice: number; extras?: Array<{ price: number }> }>
-): boolean {
-  let origItems: Array<any>
-  try { origItems = JSON.parse(originalItemsJson) } catch { return true }
-
-  // Any item count change is financial (addition or removal)
-  if (origItems.length !== editedItems.length) return true
-
-  // Compare by id when available (stable across reordering); fall back to index
-  const hasIds = origItems.every((i: any) => i.id) && editedItems.every(i => i.id)
-
-  if (hasIds) {
-    const origById = new Map(origItems.map((i: any) => [i.id, i]))
-    for (const edited of editedItems) {
-      const orig = origById.get(edited.id!)
-      if (!orig) return true  // item replaced with a different service
-      if (orig.quantity  !== edited.quantity)  return true
-      if (orig.unitPrice !== edited.unitPrice) return true
-      // Chargeable extras
-      const origExtra = (orig.extras ?? []).reduce((s: number, e: any) => s + (e.price ?? 0), 0)
-      const editExtra = (edited.extras ?? []).reduce((s: number, e: any) => s + (e.price ?? 0), 0)
-      if (Math.round(origExtra * 100) !== Math.round(editExtra * 100)) return true
-    }
-  } else {
-    // Fallback for old orders without item IDs
-    for (let i = 0; i < origItems.length; i++) {
-      if (origItems[i].quantity  !== editedItems[i].quantity)  return true
-      if (origItems[i].unitPrice !== editedItems[i].unitPrice) return true
-    }
-  }
-
-  return false
-}
+// hasFinancialItemChanges is now imported from '../lib/orderFinancials'
 
 interface Props {
   orderId: string | null
@@ -122,6 +95,10 @@ export default function EditOrderSheet({ orderId, accountId, onClose, onBack }: 
   const [customerPhone, setCustomerPhone] = useState('')
   const [pickupDate, setPickupDate] = useState('')
   const [items, setItems] = useState<OrderItem[]>([])
+  const [financialError, setFinancialError] = useState<string | null>(null)
+
+  // Clear any financial-edit error when items change (user is adjusting)
+  useEffect(() => { setFinancialError(null) }, [items])
 
   // Block auto-update reloads while this edit sheet is open.
   // The user may have unsaved changes even when no input field is focused.
@@ -255,28 +232,62 @@ export default function EditOrderSheet({ orderId, accountId, onClose, onBack }: 
           updatedAt: serverTimestamp(),
         })
       } else {
-        // ── Financial edit (Phase 1: existing workflow preserved) ───────────────
-        // Quantities or prices have changed. Recalculate totals against the
-        // existing paid amount. Phase 2 will address the full calculation logic
-        // (discounts, vouchers, referrals).
-        const total = Math.round(items.reduce((s, it) => s + it.unitPrice * it.quantity, 0) * 100) / 100
-        const existingPaid = Math.round((order.paidAmount ?? 0) * 100) / 100
-        const newDue = Math.max(0, Math.round((total - existingPaid) * 100) / 100)
-        await updateDoc(doc(db, 'accounts', accountId, 'orders', orderId), {
-          customerName,
-          customerPhone,
-          pickupDate,
-          items: JSON.stringify(items),
-          orderAmount: total,
-          paidAmount: existingPaid,
-          stillDueAmount: newDue,
-          isPaid: newDue === 0,
-          subTotalAmount: Math.round((total + (order.discountApplied ?? 0)) * 100) / 100,
-          updatedAt: serverTimestamp(),
+        // ── Financial edit (Phase 2) ───────────────────────────────────────────────────────
+        // Uses a Firestore transaction to read the LATEST order state before
+        // committing, preventing stale data from overwriting a payment collected
+        // by another device while this sheet was open.
+        const orderRef = doc(db, 'accounts', accountId, 'orders', orderId)
+        let overPayErr: string | null = null
+
+        await runTransaction(db, async (tx) => {
+          // Read latest payment state from Firestore
+          const latestSnap = await tx.get(orderRef)
+          if (!latestSnap.exists()) throw new Error('Order no longer exists')
+          const latest = latestSnap.data()
+
+          // Compute revised financials using LATEST Firestore values
+          const result = computeRevisedFinancials(items as FinancialItem[], {
+            discountApplied:  latest.discountApplied  ?? order.discountApplied,
+            discountType:     latest.discountType     ?? order.discountType,
+            voucherDeduction: latest.voucherDeduction ?? order.voucherDeduction,
+            referralPartnerId: latest.referralPartnerId ?? order.referralPartnerId,
+            paidAmount:   latest.paidAmount  ?? 0,
+            refundAmount: latest.refundAmount ?? 0,
+          })
+
+          if (result.overpaymentError) {
+            overPayErr = result.overpaymentError
+            return  // no-op commit — do not write
+          }
+
+          const update: Record<string, any> = {
+            customerName,
+            customerPhone,
+            pickupDate,
+            items:          JSON.stringify(items),
+            orderAmount:    result.newOrderAmount,
+            paidAmount:     latest.paidAmount ?? 0,
+            stillDueAmount: result.newStillDueAmount,
+            isPaid:         result.newIsPaid,
+            subTotalAmount: result.newSubTotalAmount,
+            discountApplied: result.revisedDiscountAmount,
+            updatedAt:      serverTimestamp(),
+          }
+          if (result.updatedReferralDiscountAmount !== undefined) {
+            update.referralDiscountAmount = result.updatedReferralDiscountAmount
+          }
+
+          tx.update(orderRef, update)
         })
+
+        if (overPayErr) {
+          setFinancialError(overPayErr)
+          setSaving(false)
+          return
+        }
       }
       onBack()
-    } catch (e) {
+    } catch (e: any) {
       console.error(e)
       setSaving(false)
     }
@@ -391,6 +402,13 @@ export default function EditOrderSheet({ orderId, accountId, onClose, onBack }: 
                 <span className="font-semibold">New Total</span>
                 <span className="text-xl font-bold">${total.toFixed(2)}</span>
               </div>
+
+              {/* Financial edit error */}
+              {financialError && (
+                <div className="bg-red-50 border border-red-200 rounded-2xl p-4">
+                  <p className="text-sm text-red-600 font-medium">⚠️ {financialError}</p>
+                </div>
+              )}
 
               {/* Refund */}
               <button

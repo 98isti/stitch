@@ -1,15 +1,31 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { doc, getDoc, updateDoc, serverTimestamp } from 'firebase/firestore'
+import { doc, getDoc, updateDoc, runTransaction, serverTimestamp } from 'firebase/firestore'
 import { db } from '../lib/firebase'
 import { withRetry } from '../lib/withRetry'
+import {
+  hasFinancialItemChanges,
+  computeRevisedFinancials,
+  type FinancialItem,
+} from '../lib/orderFinancials'
 import { useAuth } from '../context/AuthContext'
 import { useStaff } from '../context/StaffContext'
 import { ChevronLeft, Trash2 } from 'lucide-react'
 import RefundSheet from '../components/RefundSheet'
 
 interface OrderItem {
-  id: string; category: string; name: string; quantity: number; unitPrice: number; note: string
+  id: string
+  category: string
+  name: string
+  quantity: number
+  unitPrice: number
+  note: string
+  // Chargeable fields (preserved from stored order; not editable in this UI
+  // but must flow through so financial calculations stay accurate)
+  extras?:    Array<{ name: string; price: number }>
+  fabric?:    { name: string; price: number }
+  stains?:    string[]
+  components?: string[]
 }
 
 interface OrderDoc {
@@ -22,49 +38,23 @@ interface OrderDoc {
   paidAmount?: number
   stillDueAmount?: number
   discountApplied?: number
+  discountType?: string | null
   items: string
   isPaid: boolean
   status: string
+  // Voucher
+  voucherCode?: string
+  voucherDeduction?: number
+  // Referral
+  referralPartnerId?: string
+  referralDiscountAmount?: number
+  // Refund
+  refundAmount?: number
 }
 
 function isoDate(d: Date) { return d.toLocaleDateString('en-CA') }
 
-/**
- * Returns true when item changes affect financial totals.
- * Notes and names are excluded — they are non-financial and must not trigger
- * financial field recalculation.
- */
-function hasFinancialItemChanges(
-  originalItemsJson: string,
-  editedItems: Array<{ id?: string; quantity: number; unitPrice: number; extras?: Array<{ price: number }> }>
-): boolean {
-  let origItems: Array<any>
-  try { origItems = JSON.parse(originalItemsJson) } catch { return true }
-
-  if (origItems.length !== editedItems.length) return true
-
-  const hasIds = origItems.every((i: any) => i.id) && editedItems.every(i => i.id)
-
-  if (hasIds) {
-    const origById = new Map(origItems.map((i: any) => [i.id, i]))
-    for (const edited of editedItems) {
-      const orig = origById.get(edited.id!)
-      if (!orig) return true
-      if (orig.quantity  !== edited.quantity)  return true
-      if (orig.unitPrice !== edited.unitPrice) return true
-      const origExtra = (orig.extras ?? []).reduce((s: number, e: any) => s + (e.price ?? 0), 0)
-      const editExtra = (edited.extras ?? []).reduce((s: number, e: any) => s + (e.price ?? 0), 0)
-      if (Math.round(origExtra * 100) !== Math.round(editExtra * 100)) return true
-    }
-  } else {
-    for (let i = 0; i < origItems.length; i++) {
-      if (origItems[i].quantity  !== editedItems[i].quantity)  return true
-      if (origItems[i].unitPrice !== editedItems[i].unitPrice) return true
-    }
-  }
-
-  return false
-}
+// hasFinancialItemChanges is now imported from '../lib/orderFinancials'
 
 export default function EditOrderPage() {
   const { id } = useParams<{ id: string }>()
@@ -81,6 +71,10 @@ export default function EditOrderPage() {
   const [customerPhone, setCustomerPhone] = useState('')
   const [pickupDate, setPickupDate] = useState('')
   const [items, setItems] = useState<OrderItem[]>([])
+  const [financialError, setFinancialError] = useState<string | null>(null)
+
+  // Clear financial-edit error when items change (user is adjusting)
+  useEffect(() => { setFinancialError(null) }, [items])
 
   // Block auto-update reloads while this edit page is open.
   // The user may have unsaved changes even when no input field is focused.
@@ -140,22 +134,57 @@ export default function EditOrderPage() {
           updatedAt: serverTimestamp(),
         })
       } else {
-        // ── Financial edit (Phase 1: existing workflow preserved) ───────────────
-        const total = items.reduce((s, it) => s + it.unitPrice * it.quantity, 0)
-        await updateDoc(doc(db, 'accounts', accountId, 'orders', id), {
-          customerName,
-          customerPhone,
-          pickupDate,
-          items: JSON.stringify(items),
-          orderAmount: Math.round(total * 100) / 100,
-          stillDueAmount: order.isPaid ? 0 : Math.round(total * 100) / 100,
-          paidAmount: order.isPaid ? Math.round(total * 100) / 100 : 0,
-          subTotalAmount: Math.round(total / 1.1 * 100) / 100,
-          updatedAt: serverTimestamp(),
+        // ── Financial edit (Phase 2) ───────────────────────────────────────────────────────
+        const orderRef = doc(db, 'accounts', accountId, 'orders', id)
+        let overPayErr: string | null = null
+
+        await runTransaction(db, async (tx) => {
+          const latestSnap = await tx.get(orderRef)
+          if (!latestSnap.exists()) throw new Error('Order no longer exists')
+          const latest = latestSnap.data()
+
+          const result = computeRevisedFinancials(items as FinancialItem[], {
+            discountApplied:   latest.discountApplied   ?? order.discountApplied,
+            discountType:      latest.discountType      ?? order.discountType,
+            voucherDeduction:  latest.voucherDeduction  ?? order.voucherDeduction,
+            referralPartnerId: latest.referralPartnerId ?? order.referralPartnerId,
+            paidAmount:   latest.paidAmount  ?? 0,
+            refundAmount: latest.refundAmount ?? 0,
+          })
+
+          if (result.overpaymentError) {
+            overPayErr = result.overpaymentError
+            return  // no-op commit — do not write
+          }
+
+          const update: Record<string, any> = {
+            customerName,
+            customerPhone,
+            pickupDate,
+            items:          JSON.stringify(items),
+            orderAmount:    result.newOrderAmount,
+            paidAmount:     latest.paidAmount ?? 0,
+            stillDueAmount: result.newStillDueAmount,
+            isPaid:         result.newIsPaid,
+            subTotalAmount: result.newSubTotalAmount,
+            discountApplied: result.revisedDiscountAmount,
+            updatedAt:      serverTimestamp(),
+          }
+          if (result.updatedReferralDiscountAmount !== undefined) {
+            update.referralDiscountAmount = result.updatedReferralDiscountAmount
+          }
+
+          tx.update(orderRef, update)
         })
+
+        if (overPayErr) {
+          setFinancialError(overPayErr)
+          setSaving(false)
+          return
+        }
       }
       navigate(`/orders/${id}`)
-    } catch (e) {
+    } catch (e: any) {
       console.error(e)
       setSaving(false)
     }
@@ -247,6 +276,12 @@ export default function EditOrderPage() {
           <span className="font-semibold">New Total</span>
           <span className="text-xl font-bold">${total.toFixed(2)}</span>
         </div>
+
+        {financialError && (
+          <div className="bg-red-50 border border-red-200 rounded-2xl p-4">
+            <p className="text-sm text-red-600 font-medium">⚠️ {financialError}</p>
+          </div>
+        )}
 
         <button onClick={handleSave} disabled={saving}
           className="w-full py-4 rounded-2xl bg-navy text-white font-bold text-base disabled:opacity-50 active:scale-95">
