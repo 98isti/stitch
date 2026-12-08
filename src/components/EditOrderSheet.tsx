@@ -25,6 +25,7 @@ interface OrderDoc {
   paidAmount: number
   stillDueAmount: number
   discountApplied?: number
+  discountType?: string | null
   subTotalAmount?: number
   paymentMethod: string
   orderNote?: string
@@ -35,9 +36,71 @@ interface OrderDoc {
   items: string
   isPaid: boolean
   status: string
+  // Voucher
+  voucherCode?: string
+  voucherDeduction?: number
+  // Referral
+  referralPartnerId?: string
+  referralCode?: string
+  referralPartnerName?: string
+  referralPartnerLocationId?: string
+  referralPartnerLocationName?: string
+  referralDiscountPercent?: number
+  referralDiscountAmount?: number
+  // Refund
+  refundAmount?: number
+  refundReason?: string | null
+  refundedBy?: string
+  refundedAt?: any
 }
 
 function isoDate(d: Date) { return d.toLocaleDateString('en-CA') }
+
+/**
+ * Returns true when item changes affect financial totals:
+ *   - items added or removed
+ *   - quantity changed
+ *   - unitPrice changed
+ *   - chargeable extras changed
+ *
+ * Item notes and item names are intentionally excluded — they do not
+ * affect any financial field and must not trigger financial recalculation.
+ */
+function hasFinancialItemChanges(
+  originalItemsJson: string,
+  editedItems: Array<{ id?: string; quantity: number; unitPrice: number; extras?: Array<{ price: number }> }>
+): boolean {
+  let origItems: Array<any>
+  try { origItems = JSON.parse(originalItemsJson) } catch { return true }
+
+  // Any item count change is financial (addition or removal)
+  if (origItems.length !== editedItems.length) return true
+
+  // Compare by id when available (stable across reordering); fall back to index
+  const hasIds = origItems.every((i: any) => i.id) && editedItems.every(i => i.id)
+
+  if (hasIds) {
+    const origById = new Map(origItems.map((i: any) => [i.id, i]))
+    for (const edited of editedItems) {
+      const orig = origById.get(edited.id!)
+      if (!orig) return true  // item replaced with a different service
+      if (orig.quantity  !== edited.quantity)  return true
+      if (orig.unitPrice !== edited.unitPrice) return true
+      // Chargeable extras
+      const origExtra = (orig.extras ?? []).reduce((s: number, e: any) => s + (e.price ?? 0), 0)
+      const editExtra = (edited.extras ?? []).reduce((s: number, e: any) => s + (e.price ?? 0), 0)
+      if (Math.round(origExtra * 100) !== Math.round(editExtra * 100)) return true
+    }
+  } else {
+    // Fallback for old orders without item IDs
+    for (let i = 0; i < origItems.length; i++) {
+      if (origItems[i].quantity  !== editedItems[i].quantity)  return true
+      if (origItems[i].unitPrice !== editedItems[i].unitPrice) return true
+    }
+  }
+
+  return false
+}
 
 interface Props {
   orderId: string | null
@@ -177,20 +240,42 @@ export default function EditOrderSheet({ orderId, accountId, onClose, onBack }: 
     if (!accountId || !orderId || !order) return
     setSaving(true)
     try {
-      const total = Math.round(items.reduce((s, it) => s + it.unitPrice * it.quantity, 0) * 100) / 100
-      const existingPaid = Math.round((order.paidAmount ?? 0) * 100) / 100
-      const newDue = Math.max(0, Math.round((total - existingPaid) * 100) / 100)
-      await updateDoc(doc(db, 'accounts', accountId, 'orders', orderId), {
-        customerName, customerPhone, pickupDate,
-        items: JSON.stringify(items),
-        orderAmount: total,
-        paidAmount: existingPaid,
-        stillDueAmount: newDue,
-        isPaid: newDue === 0,
-        subTotalAmount: Math.round((total + (order.discountApplied ?? 0)) * 100) / 100,
-        updatedAt: serverTimestamp(),
-      })
-      onBack() // go back to detail sheet after save
+      if (!hasFinancialItemChanges(order.items, items)) {
+        // ── Non-financial edit ───────────────────────────────────────────────────────────
+        // Only customer details, pickup date, and items (note/name edits) have
+        // changed. All financial fields are left exactly as stored in Firestore:
+        // orderAmount, paidAmount, stillDueAmount, isPaid, subTotalAmount,
+        // discountApplied, discountType, paymentMethod, voucherCode,
+        // voucherDeduction, referral fields, refund fields.
+        await updateDoc(doc(db, 'accounts', accountId, 'orders', orderId), {
+          customerName,
+          customerPhone,
+          pickupDate,
+          items: JSON.stringify(items),
+          updatedAt: serverTimestamp(),
+        })
+      } else {
+        // ── Financial edit (Phase 1: existing workflow preserved) ───────────────
+        // Quantities or prices have changed. Recalculate totals against the
+        // existing paid amount. Phase 2 will address the full calculation logic
+        // (discounts, vouchers, referrals).
+        const total = Math.round(items.reduce((s, it) => s + it.unitPrice * it.quantity, 0) * 100) / 100
+        const existingPaid = Math.round((order.paidAmount ?? 0) * 100) / 100
+        const newDue = Math.max(0, Math.round((total - existingPaid) * 100) / 100)
+        await updateDoc(doc(db, 'accounts', accountId, 'orders', orderId), {
+          customerName,
+          customerPhone,
+          pickupDate,
+          items: JSON.stringify(items),
+          orderAmount: total,
+          paidAmount: existingPaid,
+          stillDueAmount: newDue,
+          isPaid: newDue === 0,
+          subTotalAmount: Math.round((total + (order.discountApplied ?? 0)) * 100) / 100,
+          updatedAt: serverTimestamp(),
+        })
+      }
+      onBack()
     } catch (e) {
       console.error(e)
       setSaving(false)

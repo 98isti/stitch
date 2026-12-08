@@ -19,12 +19,52 @@ interface OrderDoc {
   customerPhone: string
   pickupDate: string
   orderAmount: number
+  paidAmount?: number
+  stillDueAmount?: number
+  discountApplied?: number
   items: string
   isPaid: boolean
   status: string
 }
 
 function isoDate(d: Date) { return d.toLocaleDateString('en-CA') }
+
+/**
+ * Returns true when item changes affect financial totals.
+ * Notes and names are excluded — they are non-financial and must not trigger
+ * financial field recalculation.
+ */
+function hasFinancialItemChanges(
+  originalItemsJson: string,
+  editedItems: Array<{ id?: string; quantity: number; unitPrice: number; extras?: Array<{ price: number }> }>
+): boolean {
+  let origItems: Array<any>
+  try { origItems = JSON.parse(originalItemsJson) } catch { return true }
+
+  if (origItems.length !== editedItems.length) return true
+
+  const hasIds = origItems.every((i: any) => i.id) && editedItems.every(i => i.id)
+
+  if (hasIds) {
+    const origById = new Map(origItems.map((i: any) => [i.id, i]))
+    for (const edited of editedItems) {
+      const orig = origById.get(edited.id!)
+      if (!orig) return true
+      if (orig.quantity  !== edited.quantity)  return true
+      if (orig.unitPrice !== edited.unitPrice) return true
+      const origExtra = (orig.extras ?? []).reduce((s: number, e: any) => s + (e.price ?? 0), 0)
+      const editExtra = (edited.extras ?? []).reduce((s: number, e: any) => s + (e.price ?? 0), 0)
+      if (Math.round(origExtra * 100) !== Math.round(editExtra * 100)) return true
+    }
+  } else {
+    for (let i = 0; i < origItems.length; i++) {
+      if (origItems[i].quantity  !== editedItems[i].quantity)  return true
+      if (origItems[i].unitPrice !== editedItems[i].unitPrice) return true
+    }
+  }
+
+  return false
+}
 
 export default function EditOrderPage() {
   const { id } = useParams<{ id: string }>()
@@ -85,19 +125,35 @@ export default function EditOrderPage() {
   }
 
   async function handleSave() {
-    if (!accountId || !id) return
+    if (!accountId || !id || !order) return
     setSaving(true)
     try {
-      const total = items.reduce((s, it) => s + it.unitPrice * it.quantity, 0)
-      await updateDoc(doc(db, 'accounts', accountId, 'orders', id), {
-        customerName, customerPhone, pickupDate,
-        items: JSON.stringify(items),
-        orderAmount: Math.round(total * 100) / 100,
-        stillDueAmount: order?.isPaid ? 0 : Math.round(total * 100) / 100,
-        paidAmount: order?.isPaid ? Math.round(total * 100) / 100 : 0,
-        subTotalAmount: Math.round(total / 1.1 * 100) / 100,
-        updatedAt: serverTimestamp(),
-      })
+      if (!hasFinancialItemChanges(order.items, items)) {
+        // ── Non-financial edit ───────────────────────────────────────────────────────────
+        // Only customer details, pickup date, or item notes/names changed.
+        // All financial fields are left exactly as stored in Firestore.
+        await updateDoc(doc(db, 'accounts', accountId, 'orders', id), {
+          customerName,
+          customerPhone,
+          pickupDate,
+          items: JSON.stringify(items),
+          updatedAt: serverTimestamp(),
+        })
+      } else {
+        // ── Financial edit (Phase 1: existing workflow preserved) ───────────────
+        const total = items.reduce((s, it) => s + it.unitPrice * it.quantity, 0)
+        await updateDoc(doc(db, 'accounts', accountId, 'orders', id), {
+          customerName,
+          customerPhone,
+          pickupDate,
+          items: JSON.stringify(items),
+          orderAmount: Math.round(total * 100) / 100,
+          stillDueAmount: order.isPaid ? 0 : Math.round(total * 100) / 100,
+          paidAmount: order.isPaid ? Math.round(total * 100) / 100 : 0,
+          subTotalAmount: Math.round(total / 1.1 * 100) / 100,
+          updatedAt: serverTimestamp(),
+        })
+      }
       navigate(`/orders/${id}`)
     } catch (e) {
       console.error(e)
