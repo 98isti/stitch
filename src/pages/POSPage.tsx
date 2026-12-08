@@ -740,6 +740,20 @@ export default function POSPage() {
   const voucherDeduction = appliedVoucher ? Math.min(appliedVoucher.balance, afterDiscount) : 0
   const total = Math.max(0, afterDiscount - voucherDeduction)
 
+  // True when a voucher fully covers the entire order balance:
+  //   - Cart has items
+  //   - Order has positive value after manual discounts (not an ordinary $0 sale)
+  //   - A valid voucher is applied
+  //   - Voucher deduction covers the full afterDiscount amount (currency-safe)
+  //   - Pickup date is selected
+  const isFullyCovered = (
+    items.length > 0 &&
+    afterDiscount > 0 &&
+    appliedVoucher !== null &&
+    Math.round(total * 100) === 0 &&
+    pickupDate !== null
+  )
+
   const categoryCount: Record<string, number> = {}
   items.forEach(i => {
     const base = i.category.replace(/ \d+$/, '')
@@ -1055,6 +1069,142 @@ export default function POSPage() {
       clearSale()
     } catch (e) {
       console.error(e)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  // ── Voucher-covered order ────────────────────────────────────────────────────
+  // Called when isFullyCovered is true. Runs a single Firestore transaction that:
+  //   1. Reads the order counter and voucher document (all reads before writes)
+  //   2. Revalidates voucher: existence, not redeemed, balance still sufficient, expiry
+  //   3. Writes the counter, order document (paymentMethod: 'Voucher', isPaid: true,
+  //      paidAmount: 0, stillDueAmount: 0, voucherDeduction = afterDiscount)
+  //   4. Updates the voucher balance (and marks isRedeemed if balance reaches zero)
+  // No writePayment() call — no fictitious cash or card entry in revenue reports.
+  async function handleVoucherPay() {
+    if (!accountId || !activeLocation || items.length === 0 || !appliedVoucher || !pickupDate) return
+    if (saving) return
+    setSaving(true)
+
+    try {
+      const prefix = activeLocation.orderPrefix
+        || activeLocation.name.slice(0, 3).toUpperCase()
+      const savedBarcode = crypto.randomUUID()
+      const ordersRef = collection(db, 'accounts', accountId, 'orders')
+      const counterRef = doc(db, 'accounts', accountId, 'orderCounters', activeLocation.id)
+      const voucherRef = doc(db, 'accounts', accountId, 'vouchers', appliedVoucher.id)
+      const newOrderRef = doc(ordersRef)  // pre-generated stable ID
+
+      let orderNumberString = ''
+
+      await runTransaction(db, async (tx) => {
+        // ── All reads first (Firestore requires reads before writes) ────────────
+        const counterSnap = await tx.get(counterRef)
+        const voucherSnap = await tx.get(voucherRef)
+
+        // Revalidate voucher from Firestore (not cached appliedVoucher.balance)
+        if (!voucherSnap.exists()) throw new Error('Voucher no longer exists')
+        const lv = voucherSnap.data()  // "latest voucher"
+        if (lv.isRedeemed) throw new Error('This voucher has already been fully redeemed')
+        if (typeof lv.balance !== 'number' || lv.balance < 0) throw new Error('Invalid voucher balance')
+        if (lv.expiryDate && lv.expiryDate < new Date().toLocaleDateString('en-CA')) {
+          throw new Error('This voucher has expired')
+        }
+        // Currency-safe: balance must cover the full post-discount order value
+        if (Math.round(lv.balance * 100) < Math.round(afterDiscount * 100)) {
+          throw new Error(
+            `Voucher balance ($${lv.balance.toFixed(2)}) is no longer sufficient to cover this order ($${afterDiscount.toFixed(2)})`
+          )
+        }
+
+        // ── All writes after reads ──────────────────────────────────────────────
+        const next = counterSnap.exists() ? (counterSnap.data().counter as number) + 1 : 1
+        tx.set(counterRef, { counter: next })
+        orderNumberString = `${prefix}-${String(next).padStart(4, '0')}`
+
+        // Actual deduction from latest balance (re-computed inside transaction)
+        const actualDeduction = Math.min(lv.balance, afterDiscount)
+        // subTotalAmount follows existing formula: total + discountAmount
+        // (total = 0 for fully covered; subTotalAmount = discountAmount)
+        const subTotalAmount = 0 + discountAmount
+
+        tx.set(newOrderRef, {
+          orderNumber: next,
+          orderNumberString,
+          orderDate: isoDate(new Date()),
+          customerName,
+          customerPhone,
+          pickupDate: isoDate(pickupDate),
+          items: JSON.stringify(items.map(i => ({
+            id: i.id, garmentId: i.garmentId, category: i.category, name: i.name,
+            quantity: i.quantity, unitPrice: i.unitPrice, note: i.note,
+            ...(i.components?.length ? { components: i.components } : {}),
+            ...(i.extras?.length   ? { extras:     i.extras     } : {}),
+            ...(i.colour            ? { colour:     i.colour     } : {}),
+            ...(i.fabric            ? { fabric:     i.fabric     } : {}),
+            ...(i.stains?.length   ? { stains:     i.stains     } : {}),
+          }))),
+          subTotalAmount: Math.round(subTotalAmount * 100) / 100,
+          discountApplied: Math.round(discountAmount * 100) / 100,
+          discountType: discountAmount > 0 ? 'flat' : null,
+          orderAmount:    0,
+          paidAmount:     0,
+          stillDueAmount: 0,
+          isPaid:         true,
+          status:         'In progress',
+          location:       activeLocation.name,
+          locationName:   activeLocation.name,
+          locationId:     activeLocation.id,
+          paymentMethod:  'Voucher',
+          barcode:        savedBarcode,
+          orderNote:      orderNote || null,
+          pieceCount:     totalPieceCount(items),
+          completedBy:    '',
+          jobCompletedDate: null,
+          createdAt:      serverTimestamp(),
+          ...(staff?.name ? { servedBy: staff.name } : {}),
+          voucherCode:      appliedVoucher.code,
+          voucherDeduction: Math.round(actualDeduction * 100) / 100,
+          ...(appliedReferral ? {
+            referralPartnerId:            appliedReferral.partnerId,
+            referralCode:                 appliedReferral.referralCode,
+            referralPartnerName:          appliedReferral.partnerName,
+            referralPartnerLocationId:    appliedReferral.partnerLocationId,
+            referralPartnerLocationName:  appliedReferral.partnerLocationName,
+            referralDiscountPercent:      10,
+            referralDiscountAmount:       Math.round(discountAmount * 100) / 100,
+          } : {}),
+        })
+
+        // Update voucher: deduct from latest balance, mark redeemed if zero
+        const newBalance = Math.round((lv.balance - actualDeduction) * 100) / 100
+        tx.update(voucherRef, {
+          balance:      newBalance,
+          isRedeemed:   newBalance <= 0,
+          lastUsedDate: new Date().toLocaleDateString('en-CA'),
+        })
+      })
+
+      // Print receipt and show success confirmation
+      autoPrintReceipt({
+        orderNumber:     orderNumberString,
+        items,
+        subtotal:        rawTotal,
+        discount:        discountAmount > 0 ? discountAmount : undefined,
+        voucherCode:     appliedVoucher.code,
+        voucherDeduction: voucherDeduction,
+        total:           0,
+        paidAmount:      0,
+        stillDue:        0,
+        method:          'Voucher',
+        createdAt:       new Date(),
+        barcode:         savedBarcode,
+      })
+      setSuccess({ orderNumber: orderNumberString, total: 0, method: 'Voucher' })
+      clearSale()
+    } catch (e: any) {
+      alert(e?.message ?? 'Failed to create order. Please try again.')
     } finally {
       setSaving(false)
     }
@@ -1590,11 +1740,14 @@ export default function POSPage() {
                   {!customerName && !pickupDate ? '⚠️ No customer added · No pickup date selected' : !customerName ? '⚠️ No customer added' : '⚠️ No pickup date selected'}
                 </p>
               )}
+              {isFullyCovered && (
+                <p className="text-center text-xs text-green-600 font-medium">Fully covered by voucher</p>
+              )}
               <button
-                disabled={!total || saving || !pickupDate}
-                onClick={() => setShowPayment(true)}
+                disabled={isFullyCovered ? saving : (!total || saving || !pickupDate)}
+                onClick={isFullyCovered ? handleVoucherPay : () => setShowPayment(true)}
                 className="w-full py-4 rounded-2xl bg-navy disabled:opacity-40 text-white font-bold text-lg active:scale-95 transition-all hover:opacity-90">
-                Charge ${total.toFixed(2)}
+                {isFullyCovered ? 'Create Order' : `Charge $${total.toFixed(2)}`}
               </button>
             </div>
           </div>
