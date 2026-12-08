@@ -166,6 +166,15 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
   const [showConveyorSlotPopup, setShowConveyorSlotPopup] = useState(false)
   const [conveyorSlots, setConveyorSlots] = useState<string[]>([''])
 
+  // Block auto-update reloads while a payment operation is in progress.
+  // Covers payments from Orders and Pickup screens (not just POSPage).
+  useEffect(() => {
+    ;(window as any).__STITCH_OP_BUSY__ = (
+      showPaymentPrompt || showCashChange || showSplit || saving
+    )
+    return () => { ;(window as any).__STITCH_OP_BUSY__ = false }
+  }, [showPaymentPrompt, showCashChange, showSplit, saving])
+
   useEffect(() => {
     setOrder(null)
     setShowStatusMenu(false)

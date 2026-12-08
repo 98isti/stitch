@@ -60,6 +60,13 @@ export default function EditOrderSheet({ orderId, accountId, onClose, onBack }: 
   const [pickupDate, setPickupDate] = useState('')
   const [items, setItems] = useState<OrderItem[]>([])
 
+  // Block auto-update reloads while this edit sheet is open.
+  // The user may have unsaved changes even when no input field is focused.
+  useEffect(() => {
+    ;(window as any).__STITCH_OP_BUSY__ = true
+    return () => { ;(window as any).__STITCH_OP_BUSY__ = false }
+  }, [])
+
   useEffect(() => {
     setOrder(null)
     setItems([])
