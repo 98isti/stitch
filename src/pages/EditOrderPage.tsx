@@ -42,6 +42,13 @@ export default function EditOrderPage() {
   const [pickupDate, setPickupDate] = useState('')
   const [items, setItems] = useState<OrderItem[]>([])
 
+  // Block auto-update reloads while this edit page is open.
+  // The user may have unsaved changes even when no input field is focused.
+  useEffect(() => {
+    ;(window as any).__STITCH_OP_BUSY__ = true
+    return () => { ;(window as any).__STITCH_OP_BUSY__ = false }
+  }, [])
+
   useEffect(() => {
     if (!accountId || !id) return
     withRetry(() => getDoc(doc(db, 'accounts', accountId, 'orders', id))).then(snap => {

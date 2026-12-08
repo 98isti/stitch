@@ -7,7 +7,7 @@ import { useManagementNotifications } from '../hooks/useNotifications'
 import { useAuth } from '../context/AuthContext'
 import { useLocations } from '../hooks/useLocations'
 import { useState, useEffect, useRef, type ReactNode } from 'react'
-import { triggerUpdateCheck } from '../lib/autoUpdate'
+import { registerSafetyCheck, triggerUpdateCheck } from '../lib/autoUpdate'
 
 const NAV = [
   { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -53,6 +53,15 @@ export default function ManagementLayout() {
 
   const [refreshKey, setRefreshKey] = useState(0)
   const lastRefreshRef = useRef<number>(Date.now())
+
+  // Block auto-update reloads while any management edit form or payment is open.
+  // __STITCH_OP_BUSY__ is set by EditOrderSheet, EditOrderPage, OrderDetailSheet.
+  useEffect(() => {
+    const unregister = registerSafetyCheck(
+      () => !(window as any).__STITCH_OP_BUSY__
+    )
+    return unregister
+  }, [])
 
   useEffect(() => {
     function onVisibilityChange() {

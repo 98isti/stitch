@@ -96,7 +96,9 @@ export default function POSLayout() {
   const safetyCheckRef = useRef<(() => void) | null>(null)
   useEffect(() => {
     safetyCheckRef.current = registerSafetyCheck(
-      () => !(window as any).__STITCH_CART_BUSY__
+      // __STITCH_CART_BUSY__: set by POSPage (cart, payment sheets, voucher, saving)
+      // __STITCH_OP_BUSY__: set by OrderDetailSheet, EditOrderSheet, EditOrderPage
+      () => !(window as any).__STITCH_CART_BUSY__ && !(window as any).__STITCH_OP_BUSY__
     )
     return () => safetyCheckRef.current?.()
   }, [])
