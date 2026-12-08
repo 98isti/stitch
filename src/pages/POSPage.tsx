@@ -714,14 +714,18 @@ export default function POSPage() {
   // Keep the auto-update safety flag current.
   // window.__STITCH_CART_BUSY__ = true whenever a reload would lose user data.
   // POSLayout's registered safety check reads this before any automatic reload.
+  // Covers: active cart, cash/split/pay-later payment sheets, voucher entry,
+  //         voucher lookup in-flight, and order-save in progress.
   useEffect(() => {
     ;(window as any).__STITCH_CART_BUSY__ = (
       items.length > 0 ||
       showPayment ||
       showSplit ||
+      showVoucherEntry ||
+      voucherLooking ||
       saving
     )
-  }, [items, showPayment, showSplit, saving])
+  }, [items, showPayment, showSplit, showVoucherEntry, voucherLooking, saving])
 
   const rawTotal = items.reduce((sum, i) => {
     const extrasP = (i.extras ?? []).reduce((s, e) => s + e.price, 0)
