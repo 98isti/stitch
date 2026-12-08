@@ -822,6 +822,7 @@ export default function POSPage() {
     clearPersistedSale()
     setPendingVoucher(null)
     setAppliedVoucher(null)
+    sessionStorage.removeItem('__STITCH_VOUCHER_PENDING_ID__')  // reset for next order
     setAppliedReferral(null)
     setCalMonth(() => { const d = new Date(); return { year: d.getFullYear(), month: d.getMonth() } })
   }
@@ -1082,6 +1083,11 @@ export default function POSPage() {
   //      paidAmount: 0, stillDueAmount: 0, voucherDeduction = afterDiscount)
   //   4. Updates the voucher balance (and marks isRedeemed if balance reaches zero)
   // No writePayment() call — no fictitious cash or card entry in revenue reports.
+  // sessionStorage key: stable order doc ID for voucher-pay idempotency.
+  // If Firebase commits but client loses connection, the same ID is reused on
+  // retry; the transaction finds the existing document and skips all writes.
+  const VOUCHER_IDEM_KEY = '__STITCH_VOUCHER_PENDING_ID__'
+
   async function handleVoucherPay() {
     if (!accountId || !activeLocation || items.length === 0 || !appliedVoucher || !pickupDate) return
     if (saving) return
@@ -1094,12 +1100,32 @@ export default function POSPage() {
       const ordersRef = collection(db, 'accounts', accountId, 'orders')
       const counterRef = doc(db, 'accounts', accountId, 'orderCounters', activeLocation.id)
       const voucherRef = doc(db, 'accounts', accountId, 'vouchers', appliedVoucher.id)
-      const newOrderRef = doc(ordersRef)  // pre-generated stable ID
+
+      // Generate stable order ID once, persist to sessionStorage.
+      // On network-loss retry (same tab or page reload), the same doc ID is
+      // reused. Transaction reads it first — if it exists, the previous commit
+      // succeeded and we skip all writes (no duplicate, no double deduction).
+      let pendingId = sessionStorage.getItem(VOUCHER_IDEM_KEY)
+      if (!pendingId) {
+        pendingId = doc(ordersRef).id
+        sessionStorage.setItem(VOUCHER_IDEM_KEY, pendingId)
+      }
+      const newOrderRef = doc(ordersRef, pendingId)
 
       let orderNumberString = ''
+      let alreadyCommitted = false
 
       await runTransaction(db, async (tx) => {
         // ── All reads first (Firestore requires reads before writes) ────────────
+        // Idempotency check: if doc already exists, previous transaction committed
+        // but the client lost connection before receiving confirmation.
+        const existingSnap = await tx.get(newOrderRef)
+        if (existingSnap.exists()) {
+          orderNumberString = existingSnap.data().orderNumberString ?? ''
+          alreadyCommitted = true
+          return  // skip all writes — order and voucher deduction already done
+        }
+
         const counterSnap = await tx.get(counterRef)
         const voucherSnap = await tx.get(voucherRef)
 
@@ -1186,24 +1212,28 @@ export default function POSPage() {
         })
       })
 
-      // Print receipt and show success confirmation
-      autoPrintReceipt({
-        orderNumber:     orderNumberString,
-        items,
-        subtotal:        rawTotal,
-        discount:        discountAmount > 0 ? discountAmount : undefined,
-        voucherCode:     appliedVoucher.code,
-        voucherDeduction: voucherDeduction,
-        total:           0,
-        paidAmount:      0,
-        stillDue:        0,
-        method:          'Voucher',
-        createdAt:       new Date(),
-        barcode:         savedBarcode,
-      })
+      // Transaction committed (new or idempotent retry) — clear idempotency key
+      sessionStorage.removeItem(VOUCHER_IDEM_KEY)
+      if (!alreadyCommitted) {
+        autoPrintReceipt({
+          orderNumber:      orderNumberString,
+          items,
+          subtotal:         rawTotal,
+          discount:         discountAmount > 0 ? discountAmount : undefined,
+          voucherCode:      appliedVoucher.code,
+          voucherDeduction: voucherDeduction,
+          total:            0,
+          paidAmount:       0,
+          stillDue:         0,
+          method:           'Voucher',
+          createdAt:        new Date(),
+          barcode:          savedBarcode,
+        })
+      }
       setSuccess({ orderNumber: orderNumberString, total: 0, method: 'Voucher' })
       clearSale()
     } catch (e: any) {
+      // Do NOT clear sessionStorage on failure — preserve stable ID for retry.
       alert(e?.message ?? 'Failed to create order. Please try again.')
     } finally {
       setSaving(false)
