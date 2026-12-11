@@ -69,6 +69,9 @@ interface OrderDoc {
   refundReason?: string | null
   refundedBy?: string
   refundedAt?: any
+  // Redo history
+  redoPickupDate?: string
+  originalPickupDate?: string
 }
 
 function isoDate(d: Date) { return d.toLocaleDateString('en-CA') }
@@ -224,11 +227,19 @@ export default function EditOrderSheet({ orderId, accountId, onClose, onBack }: 
         // orderAmount, paidAmount, stillDueAmount, isPaid, subTotalAmount,
         // discountApplied, discountType, paymentMethod, voucherCode,
         // voucherDeduction, referral fields, refund fields.
+        // If this is a legacy redo record (has redoPickupDate but no originalPickupDate),
+        // upgrade it now: set originalPickupDate = current stale pickupDate so the
+        // effectivePickupDate helper treats pickupDate as authoritative going forward.
+        // redoPickupDate is preserved as historical record.
+        const redoUpgrade = (order.redoPickupDate && !order.originalPickupDate)
+          ? { originalPickupDate: order.pickupDate }
+          : {}
         await updateDoc(doc(db, 'accounts', accountId, 'orders', orderId), {
           customerName,
           customerPhone,
           pickupDate,
           items: JSON.stringify(items),
+          ...redoUpgrade,
           updatedAt: serverTimestamp(),
         })
       } else {
@@ -275,6 +286,10 @@ export default function EditOrderSheet({ orderId, accountId, onClose, onBack }: 
           }
           if (result.updatedReferralDiscountAmount !== undefined) {
             update.referralDiscountAmount = result.updatedReferralDiscountAmount
+          }
+          // Upgrade legacy redo record: same as non-financial path.
+          if (order.redoPickupDate && !order.originalPickupDate) {
+            update.originalPickupDate = order.pickupDate
           }
 
           tx.update(orderRef, update)

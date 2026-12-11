@@ -15,6 +15,7 @@ interface Order {
   customerPhone: string
   pickupDate: string
   redoPickupDate?: string
+  originalPickupDate?: string
   orderAmount: number
   isPaid: boolean
   status: string

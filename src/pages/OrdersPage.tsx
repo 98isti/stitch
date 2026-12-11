@@ -49,6 +49,7 @@ export interface Order {
   orderDate: string
   pickupDate: string
   redoPickupDate?: string
+  originalPickupDate?: string
   orderAmount: number
   paidAmount: number
   stillDueAmount: number

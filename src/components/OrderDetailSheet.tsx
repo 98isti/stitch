@@ -395,11 +395,13 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
         // (calendars, today's-due, search) automatically find this order on
         // its actual due date.  The original date is preserved in
         // originalPickupDate for history and display (strikethrough).
+        // On repeat redo: preserve the FIRST originalPickupDate so the true
+        // original date is never overwritten.
         pickupDate: newPickupDate,
-        originalPickupDate: order.pickupDate,
+        originalPickupDate: order.originalPickupDate ?? order.pickupDate,
         updatedAt: serverTimestamp(),
       })
-      setOrder(o => o ? { ...o, status: 'Redo', redoReason: reason, redoReceivedDate: today, redoPickupDate: newPickupDate, pickupDate: newPickupDate, originalPickupDate: o.pickupDate } : o)
+      setOrder(o => o ? { ...o, status: 'Redo', redoReason: reason, redoReceivedDate: today, redoPickupDate: newPickupDate, pickupDate: newPickupDate, originalPickupDate: o.originalPickupDate ?? o.pickupDate } : o)
 
       // Reprint labels with REDO flag
       await printer.printLabelsForOrder({

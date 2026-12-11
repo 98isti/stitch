@@ -48,6 +48,9 @@ interface OrderDoc {
   // Referral
   referralPartnerId?: string
   referralDiscountAmount?: number
+  // Redo history
+  redoPickupDate?: string
+  originalPickupDate?: string
   // Refund
   refundAmount?: number
 }
@@ -126,11 +129,15 @@ export default function EditOrderPage() {
         // ── Non-financial edit ───────────────────────────────────────────────────────────
         // Only customer details, pickup date, or item notes/names changed.
         // All financial fields are left exactly as stored in Firestore.
+        const redoUpgrade = (order.redoPickupDate && !order.originalPickupDate)
+          ? { originalPickupDate: order.pickupDate }
+          : {}
         await updateDoc(doc(db, 'accounts', accountId, 'orders', id), {
           customerName,
           customerPhone,
           pickupDate,
           items: JSON.stringify(items),
+          ...redoUpgrade,
           updatedAt: serverTimestamp(),
         })
       } else {
@@ -172,6 +179,9 @@ export default function EditOrderPage() {
           }
           if (result.updatedReferralDiscountAmount !== undefined) {
             update.referralDiscountAmount = result.updatedReferralDiscountAmount
+          }
+          if (order.redoPickupDate && !order.originalPickupDate) {
+            update.originalPickupDate = order.pickupDate
           }
 
           tx.update(orderRef, update)

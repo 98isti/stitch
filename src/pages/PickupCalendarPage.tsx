@@ -13,6 +13,7 @@ interface Order {
   id: string
   pickupDate: string   // YYYY-MM-DD
   redoPickupDate?: string
+  originalPickupDate?: string
   orderAmount: number
   status: string
   locationId?: string
@@ -69,14 +70,30 @@ export default function PickupCalendarPage() {
   useEffect(() => {
     if (!accountId || !selectedLocationId) return
     setLoading(true)
+    // Use a 180-day cutoff (wider than 60d to catch older legacy redo records).
+    // Run two parallel single-field range queries:
+    //   1. pickupDate >= cutoff  — normal orders and new redo records (pickupDate updated)
+    //   2. redoPickupDate >= cutoff  — legacy redo records whose original pickupDate
+    //      predates the cutoff but whose redo date falls within it
+    // Both are single-field range queries; Firestore auto-indexes every field so
+    // no composite index is required. Dedup by doc ID after merging.
+    // Status filtering is done client-side to avoid composite index requirements
+    // (combining where range + where equality on different fields needs an index).
     const cutoff = new Date()
-    cutoff.setDate(cutoff.getDate() - 60)
+    cutoff.setDate(cutoff.getDate() - 180)
     const cutoffStr = cutoff.toISOString().slice(0, 10)
-    // Single where clause only — combining pickupDate range + locationId equality
-    // requires a composite index. Filter locationId client-side instead.
-    const q = withRetry(() => getDocs(query(collection(db, 'accounts', accountId, 'orders'), where('pickupDate', '>=', cutoffStr))))
-    q.then(snap => {
-      const pending = snap.docs
+    const col = collection(db, 'accounts', accountId, 'orders')
+    Promise.all([
+      withRetry(() => getDocs(query(col, where('pickupDate', '>=', cutoffStr)))),
+      withRetry(() => getDocs(query(col, where('redoPickupDate', '>=', cutoffStr)))),
+    ]).then(([snapA, snapB]) => {
+      const seen = new Set<string>()
+      const allDocs = [...snapA.docs, ...snapB.docs].filter(d => {
+        if (seen.has(d.id)) return false
+        seen.add(d.id)
+        return true
+      })
+      const pending = allDocs
         .map(d => ({ id: d.id, ...d.data() } as Order))
         .filter(o => o.status !== 'Picked Up' && o.status !== 'Cancelled' && o.status !== 'Ready for Pick Up')
       setOrders(pending)
