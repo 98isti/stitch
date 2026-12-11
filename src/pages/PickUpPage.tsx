@@ -8,6 +8,7 @@ import { useLocations } from '../hooks/useLocations'
 import { useNavigate } from 'react-router-dom'
 import { ChevronLeft, Printer, X } from 'lucide-react'
 import { todayLocal } from '../lib/dateUtils'
+import { effectivePickupDate } from '../lib/effectivePickupDate'
 import { usePrinter } from '../context/PrinterContext'
 import type { PickupSheetOrder } from '../lib/buildPickupSheet'
 
@@ -159,7 +160,10 @@ export default function PickUpPage() {
       const map: CalendarData = {}
       snap.docs.forEach(d => {
         const order = d.data()
-        const date = order.pickupDate
+        // Use effectivePickupDate so redo orders appear on their new due date.
+        // Legacy redo records (redoPickupDate set, pickupDate unchanged) are
+        // handled client-side here; new records already have pickupDate updated.
+        const date = effectivePickupDate({ pickupDate: order.pickupDate, redoPickupDate: order.redoPickupDate, originalPickupDate: order.originalPickupDate })
         if (!date) return
         if (!map[date]) map[date] = { count: 0, total: 0, dcCount: 0 }
         map[date].count++
@@ -184,32 +188,61 @@ export default function PickUpPage() {
     setSheetLoading(true)
     setPrintResult(null)
     try {
-      const snap = await withRetry(() => getDocs(query(
-        collection(db, 'accounts', accountId, 'orders'),
-        where('location', '==', activeLocation.name),
-        where('pickupDate', '==', iso),
-        where('status', 'in', ['In progress', 'Redo']),
-      )))
-      const orders: PickupSheetOrder[] = snap.docs.map(d => {
-        const o = d.data()
-        let items = []
-        try { items = JSON.parse(o.items || '[]') } catch { items = [] }
-        return {
-          orderNumberString: o.orderNumberString ?? '',
-          customerName: o.customerName ?? '',
-          customerPhone: o.customerPhone ?? '',
-          orderAmount: o.orderAmount ?? 0,
-          items: items.map((it: any) => ({
-            category: it.category ?? '',
-            name: it.name ?? '',
-            quantity: it.quantity ?? 1,
-            unitPrice: it.unitPrice ?? 0,
-            note: it.note ?? '',
-          })),
-          status: o.status ?? 'In progress',
-          orderNote: o.orderNote ?? '',
-        }
+      const col = collection(db, 'accounts', accountId, 'orders')
+      const statuses = ['In progress', 'Redo'] as const
+      // Run two parallel queries: one on pickupDate (normal + new redo records),
+      // one on redoPickupDate (legacy redo records whose pickupDate is stale).
+      // Dedup by doc ID, then confirm effectivePickupDate matches iso to avoid
+      // false positives from stale redoPickupDate on subsequently-edited orders.
+      const [snapA, snapB] = await Promise.all([
+        withRetry(() => getDocs(query(col,
+          where('location', '==', activeLocation.name),
+          where('pickupDate', '==', iso),
+          where('status', 'in', [...statuses]),
+        ))),
+        withRetry(() => getDocs(query(col,
+          where('location', '==', activeLocation.name),
+          where('redoPickupDate', '==', iso),
+          where('status', 'in', [...statuses]),
+        ))),
+      ])
+      const seen = new Set<string>()
+      const allDocs = [...snapA.docs, ...snapB.docs].filter(d => {
+        if (seen.has(d.id)) return false
+        seen.add(d.id)
+        return true
       })
+      const orders: PickupSheetOrder[] = allDocs
+        .filter(d => {
+          const raw = d.data()
+          // Confirm effective date matches iso — guards against stale redoPickupDate
+          // on orders that were subsequently edited to a different pickup date.
+          return effectivePickupDate({
+            pickupDate: raw.pickupDate,
+            redoPickupDate: raw.redoPickupDate,
+            originalPickupDate: raw.originalPickupDate,
+          }) === iso
+        })
+        .map(d => {
+          const o = d.data()
+          let items = []
+          try { items = JSON.parse(o.items || '[]') } catch { items = [] }
+          return {
+            orderNumberString: o.orderNumberString ?? '',
+            customerName: o.customerName ?? '',
+            customerPhone: o.customerPhone ?? '',
+            orderAmount: o.orderAmount ?? 0,
+            items: items.map((it: any) => ({
+              category: it.category ?? '',
+              name: it.name ?? '',
+              quantity: it.quantity ?? 1,
+              unitPrice: it.unitPrice ?? 0,
+              note: it.note ?? '',
+            })),
+            status: o.status ?? 'In progress',
+            orderNote: o.orderNote ?? '',
+          }
+        })
       // Sort by order number
       orders.sort((a, b) => a.orderNumberString.localeCompare(b.orderNumberString))
       setSheetOrders(orders)

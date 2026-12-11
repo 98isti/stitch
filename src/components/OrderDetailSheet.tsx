@@ -33,6 +33,7 @@ interface OrderDoc {
   redoReason?: string
   redoReceivedDate?: string
   redoPickupDate?: string
+  originalPickupDate?: string
   cancelReason?: string
   cancelledBy?: string
   cancelledAt?: any
@@ -390,9 +391,17 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
         redoReason: reason,
         redoReceivedDate: today,
         redoPickupDate: newPickupDate,
+        // Update pickupDate to the new redo date so all Firestore queries
+        // (calendars, today's-due, search) automatically find this order on
+        // its actual due date.  The original date is preserved in
+        // originalPickupDate for history and display (strikethrough).
+        // On repeat redo: preserve the FIRST originalPickupDate so the true
+        // original date is never overwritten.
+        pickupDate: newPickupDate,
+        originalPickupDate: order.originalPickupDate ?? order.pickupDate,
         updatedAt: serverTimestamp(),
       })
-      setOrder(o => o ? { ...o, status: 'Redo', redoReason: reason, redoReceivedDate: today, redoPickupDate: newPickupDate } : o)
+      setOrder(o => o ? { ...o, status: 'Redo', redoReason: reason, redoReceivedDate: today, redoPickupDate: newPickupDate, pickupDate: newPickupDate, originalPickupDate: o.originalPickupDate ?? o.pickupDate } : o)
 
       // Reprint labels with REDO flag
       await printer.printLabelsForOrder({
@@ -445,7 +454,11 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
         barcode: order.barcode,
         isRedo: true,
         redoReason: reason,
-        originalPickupDate: order.pickupDate ?? '',
+        // originalPickupDate on the receipt should be the TRUE first original date.
+        // On repeat redo, order.originalPickupDate already holds that; fall back
+        // to order.pickupDate (which is still the pre-redo value at this point
+        // in the function, before setOrder fires).
+        originalPickupDate: order.originalPickupDate ?? order.pickupDate ?? '',
       })
     } finally { setSaving(false) }
   }
@@ -725,12 +738,15 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
                   )}
                 </div>
                 <div className="text-right">
-                  {order.redoPickupDate ? (
+                  {/* Show strikethrough/redo display when this is a redo order.
+                      New records: originalPickupDate = old date, pickupDate = new date.
+                      Legacy records: redoPickupDate = new date, pickupDate = old date. */
+                  (order.originalPickupDate || order.redoPickupDate) ? (
                     <>
                       <p className="text-xs text-gray-400 mb-0.5">Original pick up:</p>
-                      <p className="text-sm text-gray-400 line-through">{formatDate(order.pickupDate)}</p>
+                      <p className="text-sm text-gray-400 line-through">{formatDate(order.originalPickupDate ?? order.pickupDate)}</p>
                       <p className="text-xs text-orange-500 font-bold mt-1">REDO pick up:</p>
-                      <p className="text-sm font-semibold text-orange-500">{formatDate(order.redoPickupDate)}</p>
+                      <p className="text-sm font-semibold text-orange-500">{formatDate(order.originalPickupDate ? order.pickupDate : (order.redoPickupDate ?? order.pickupDate))}</p>
                     </>
                   ) : (
                     <>

@@ -6,11 +6,14 @@ import { useAuth } from '../context/AuthContext'
 import { useLocations } from '../hooks/useLocations'
 import { ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { todayLocal } from '../lib/dateUtils'
+import { effectivePickupDate } from '../lib/effectivePickupDate'
 import { useNavigate } from 'react-router-dom'
 
 interface Order {
   id: string
   pickupDate: string   // YYYY-MM-DD
+  redoPickupDate?: string
+  originalPickupDate?: string
   orderAmount: number
   status: string
   locationId?: string
@@ -67,14 +70,30 @@ export default function PickupCalendarPage() {
   useEffect(() => {
     if (!accountId || !selectedLocationId) return
     setLoading(true)
+    // Use a 180-day cutoff (wider than 60d to catch older legacy redo records).
+    // Run two parallel single-field range queries:
+    //   1. pickupDate >= cutoff  — normal orders and new redo records (pickupDate updated)
+    //   2. redoPickupDate >= cutoff  — legacy redo records whose original pickupDate
+    //      predates the cutoff but whose redo date falls within it
+    // Both are single-field range queries; Firestore auto-indexes every field so
+    // no composite index is required. Dedup by doc ID after merging.
+    // Status filtering is done client-side to avoid composite index requirements
+    // (combining where range + where equality on different fields needs an index).
     const cutoff = new Date()
-    cutoff.setDate(cutoff.getDate() - 60)
+    cutoff.setDate(cutoff.getDate() - 180)
     const cutoffStr = cutoff.toISOString().slice(0, 10)
-    // Single where clause only — combining pickupDate range + locationId equality
-    // requires a composite index. Filter locationId client-side instead.
-    const q = withRetry(() => getDocs(query(collection(db, 'accounts', accountId, 'orders'), where('pickupDate', '>=', cutoffStr))))
-    q.then(snap => {
-      const pending = snap.docs
+    const col = collection(db, 'accounts', accountId, 'orders')
+    Promise.all([
+      withRetry(() => getDocs(query(col, where('pickupDate', '>=', cutoffStr)))),
+      withRetry(() => getDocs(query(col, where('redoPickupDate', '>=', cutoffStr)))),
+    ]).then(([snapA, snapB]) => {
+      const seen = new Set<string>()
+      const allDocs = [...snapA.docs, ...snapB.docs].filter(d => {
+        if (seen.has(d.id)) return false
+        seen.add(d.id)
+        return true
+      })
+      const pending = allDocs
         .map(d => ({ id: d.id, ...d.data() } as Order))
         .filter(o => o.status !== 'Picked Up' && o.status !== 'Cancelled' && o.status !== 'Ready for Pick Up')
       setOrders(pending)
@@ -94,7 +113,7 @@ export default function PickupCalendarPage() {
   const sheetOrders = useMemo(() => {
     if (!selectedDate) return []
     return filteredOrders
-      .filter(o => o.pickupDate === selectedDate)
+      .filter(o => effectivePickupDate(o) === selectedDate)
       .map(o => {
         let items: any[] = []
         try { items = JSON.parse(o.items || '[]') } catch { items = [] }
@@ -108,14 +127,15 @@ export default function PickupCalendarPage() {
     const map: Record<string, { count: number; total: number; dcCount: number }> = {}
     const monthStr = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`
     filteredOrders.forEach(o => {
-      if (!o.pickupDate?.startsWith(monthStr)) return
-      if (!map[o.pickupDate]) map[o.pickupDate] = { count: 0, total: 0, dcCount: 0 }
-      map[o.pickupDate].count++
-      map[o.pickupDate].total += o.orderAmount ?? 0
+      const eff = effectivePickupDate(o)
+      if (!eff?.startsWith(monthStr)) return
+      if (!map[eff]) map[eff] = { count: 0, total: 0, dcCount: 0 }
+      map[eff].count++
+      map[eff].total += o.orderAmount ?? 0
       try {
         const items = JSON.parse(o.items || '[]')
         if (items.some((it: any) => String(it.category ?? '').startsWith('Dry Cleaning'))) {
-          map[o.pickupDate].dcCount++
+          map[eff].dcCount++
         }
       } catch { /* ignore */ }
     })

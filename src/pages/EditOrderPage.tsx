@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext'
 import { useStaff } from '../context/StaffContext'
 import { ChevronLeft, Trash2 } from 'lucide-react'
 import RefundSheet from '../components/RefundSheet'
+import { effectivePickupDate } from '../lib/effectivePickupDate'
 
 interface OrderItem {
   id: string; category: string; name: string; quantity: number; unitPrice: number; note: string
@@ -22,6 +23,9 @@ interface OrderDoc {
   items: string
   isPaid: boolean
   status: string
+  // Redo history
+  redoPickupDate?: string
+  originalPickupDate?: string
 }
 
 function isoDate(d: Date) { return d.toLocaleDateString('en-CA') }
@@ -57,7 +61,10 @@ export default function EditOrderPage() {
         setOrder(o)
         setCustomerName(o.customerName || '')
         setCustomerPhone(o.customerPhone || '')
-        setPickupDate(o.pickupDate || '')
+        // Same as EditOrderSheet: initialize from effectivePickupDate so legacy
+        // redo records show the correct (redo) date in the picker, not the
+        // stale original pickupDate.
+        setPickupDate(effectivePickupDate(o) || '')
         try { setItems(JSON.parse(o.items)) } catch { setItems([]) }
       }
       setLoading(false)
@@ -85,13 +92,17 @@ export default function EditOrderPage() {
   }
 
   async function handleSave() {
-    if (!accountId || !id) return
+    if (!accountId || !id || !order) return
     setSaving(true)
     try {
       const total = items.reduce((s, it) => s + it.unitPrice * it.quantity, 0)
+      const redoUpgrade = (order.redoPickupDate && !order.originalPickupDate)
+        ? { originalPickupDate: order.pickupDate }
+        : {}
       await updateDoc(doc(db, 'accounts', accountId, 'orders', id), {
         customerName, customerPhone, pickupDate,
         items: JSON.stringify(items),
+        ...redoUpgrade,
         orderAmount: Math.round(total * 100) / 100,
         stillDueAmount: order?.isPaid ? 0 : Math.round(total * 100) / 100,
         paidAmount: order?.isPaid ? Math.round(total * 100) / 100 : 0,
