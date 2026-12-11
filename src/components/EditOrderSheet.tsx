@@ -15,6 +15,7 @@ import {
   computeRevisedFinancials,
   type FinancialItem,
 } from '../lib/orderFinancials'
+import { effectivePickupDate } from '../lib/effectivePickupDate'
 
 interface OrderItem {
   id: string
@@ -121,7 +122,11 @@ export default function EditOrderSheet({ orderId, accountId, onClose, onBack }: 
         setOrder(o)
         setCustomerName(o.customerName || '')
         setCustomerPhone(o.customerPhone || '')
-        setPickupDate(o.pickupDate || '')
+        // For legacy redo records (redoPickupDate set, no originalPickupDate),
+        // the effective date is redoPickupDate. Initialize the picker there so
+        // the user sees and edits the correct date. Saving will also write
+        // originalPickupDate to upgrade the record (see handleSave).
+        setPickupDate(effectivePickupDate(o) || '')
         try { setItems(JSON.parse(o.items)) } catch { setItems([]) }
       }
       setLoading(false)

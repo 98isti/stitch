@@ -11,6 +11,7 @@ import {
 import { useAuth } from '../context/AuthContext'
 import { useStaff } from '../context/StaffContext'
 import { ChevronLeft, Trash2 } from 'lucide-react'
+import { effectivePickupDate } from '../lib/effectivePickupDate'
 import RefundSheet from '../components/RefundSheet'
 
 interface OrderItem {
@@ -94,7 +95,10 @@ export default function EditOrderPage() {
         setOrder(o)
         setCustomerName(o.customerName || '')
         setCustomerPhone(o.customerPhone || '')
-        setPickupDate(o.pickupDate || '')
+        // Same as EditOrderSheet: initialize from effectivePickupDate so legacy
+        // redo records show the correct (redo) date in the picker, not the stale
+        // original pickupDate.
+        setPickupDate(effectivePickupDate(o) || '')
         try { setItems(JSON.parse(o.items)) } catch { setItems([]) }
       }
       setLoading(false)

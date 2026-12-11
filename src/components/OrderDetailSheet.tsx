@@ -454,7 +454,11 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
         barcode: order.barcode,
         isRedo: true,
         redoReason: reason,
-        originalPickupDate: order.pickupDate ?? '',
+        // originalPickupDate on the receipt should be the TRUE first original date.
+        // On repeat redo, order.originalPickupDate already holds that; fall back
+        // to order.pickupDate (which is still the pre-redo value at this point
+        // in the function, before setOrder fires).
+        originalPickupDate: order.originalPickupDate ?? order.pickupDate ?? '',
       })
     } finally { setSaving(false) }
   }
