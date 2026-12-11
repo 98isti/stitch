@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext'
 import { useLocations } from '../hooks/useLocations'
 import { ChevronRight, Phone } from 'lucide-react'
 import { todayLocal } from '../lib/dateUtils'
+import { effectivePickupDate } from '../lib/effectivePickupDate'
 
 interface Order {
   id: string
@@ -13,6 +14,7 @@ interface Order {
   customerName: string
   customerPhone: string
   pickupDate: string
+  redoPickupDate?: string
   orderAmount: number
   isPaid: boolean
   status: string
@@ -35,7 +37,7 @@ export default function TodaysDuePage() {
       .then(snap => {
         const all = snap.docs.map(d => ({ id: d.id, ...d.data() } as Order))
         const due = all.filter(o =>
-          o.pickupDate <= today &&
+          effectivePickupDate(o) <= today &&
           o.status !== 'Collected' &&
           (!activeLocation || o.location === activeLocation.name)
         )
@@ -44,8 +46,8 @@ export default function TodaysDuePage() {
       }).catch(() => setLoading(false))
   }, [accountId, activeLocation, today])
 
-  const overdue = orders.filter(o => o.pickupDate < today)
-  const dueToday = orders.filter(o => o.pickupDate === today)
+  const overdue = orders.filter(o => effectivePickupDate(o) < today)
+  const dueToday = orders.filter(o => effectivePickupDate(o) === today)
 
   function OrderRow({ order }: { order: Order }) {
     return (
@@ -73,8 +75,8 @@ export default function TodaysDuePage() {
         </div>
         <div className="text-right shrink-0">
           <p className="font-bold text-gray-900">${order.orderAmount.toFixed(2)}</p>
-          <p className={`text-xs mt-0.5 ${order.pickupDate < today ? 'text-red-500 font-semibold' : 'text-gray-400'}`}>
-            {order.pickupDate < today ? `Overdue: ${order.pickupDate}` : 'Today'}
+          <p className={`text-xs mt-0.5 ${effectivePickupDate(order) < today ? 'text-red-500 font-semibold' : 'text-gray-400'}`}>
+            {effectivePickupDate(order) < today ? `Overdue: ${effectivePickupDate(order)}` : 'Today'}
           </p>
         </div>
         <ChevronRight size={15} className="text-gray-300 shrink-0" />

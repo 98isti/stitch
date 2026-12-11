@@ -8,6 +8,7 @@ import { useLocations } from '../hooks/useLocations'
 import { useNavigate } from 'react-router-dom'
 import { ChevronLeft, Printer, X } from 'lucide-react'
 import { todayLocal } from '../lib/dateUtils'
+import { effectivePickupDate } from '../lib/effectivePickupDate'
 import { usePrinter } from '../context/PrinterContext'
 import type { PickupSheetOrder } from '../lib/buildPickupSheet'
 
@@ -159,7 +160,10 @@ export default function PickUpPage() {
       const map: CalendarData = {}
       snap.docs.forEach(d => {
         const order = d.data()
-        const date = order.pickupDate
+        // Use effectivePickupDate so redo orders appear on their new due date.
+        // Legacy redo records (redoPickupDate set, pickupDate unchanged) are
+        // handled client-side here; new records already have pickupDate updated.
+        const date = effectivePickupDate({ pickupDate: order.pickupDate, redoPickupDate: order.redoPickupDate })
         if (!date) return
         if (!map[date]) map[date] = { count: 0, total: 0, dcCount: 0 }
         map[date].count++

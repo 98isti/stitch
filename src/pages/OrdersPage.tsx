@@ -14,6 +14,7 @@ import LoadError from '../components/LoadError'
 import { useAuth } from '../context/AuthContext'
 import { useLocations } from '../hooks/useLocations'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { effectivePickupDate } from '../lib/effectivePickupDate'
 
 const INITIAL_LOAD = 600
 const PAGE_SIZE = 300
@@ -47,6 +48,7 @@ export interface Order {
   customerPhone: string
   orderDate: string
   pickupDate: string
+  redoPickupDate?: string
   orderAmount: number
   paidAmount: number
   stillDueAmount: number
@@ -511,8 +513,8 @@ export default function OrdersPage() {
                     {order.status}
                   </span>
 
-                  {/* Pickup date */}
-                  <span className="text-sm text-gray-500 text-right block">{formatDate(order.pickupDate)}</span>
+                  {/* Pickup date — use effectivePickupDate so redo orders show their new date */}
+                  <span className="text-sm text-gray-500 text-right block">{formatDate(effectivePickupDate(order))}</span>
 
                 </div>
               )

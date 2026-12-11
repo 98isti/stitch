@@ -6,11 +6,13 @@ import { useAuth } from '../context/AuthContext'
 import { useLocations } from '../hooks/useLocations'
 import { ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { todayLocal } from '../lib/dateUtils'
+import { effectivePickupDate } from '../lib/effectivePickupDate'
 import { useNavigate } from 'react-router-dom'
 
 interface Order {
   id: string
   pickupDate: string   // YYYY-MM-DD
+  redoPickupDate?: string
   orderAmount: number
   status: string
   locationId?: string
@@ -94,7 +96,7 @@ export default function PickupCalendarPage() {
   const sheetOrders = useMemo(() => {
     if (!selectedDate) return []
     return filteredOrders
-      .filter(o => o.pickupDate === selectedDate)
+      .filter(o => effectivePickupDate(o) === selectedDate)
       .map(o => {
         let items: any[] = []
         try { items = JSON.parse(o.items || '[]') } catch { items = [] }
@@ -108,14 +110,15 @@ export default function PickupCalendarPage() {
     const map: Record<string, { count: number; total: number; dcCount: number }> = {}
     const monthStr = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`
     filteredOrders.forEach(o => {
-      if (!o.pickupDate?.startsWith(monthStr)) return
-      if (!map[o.pickupDate]) map[o.pickupDate] = { count: 0, total: 0, dcCount: 0 }
-      map[o.pickupDate].count++
-      map[o.pickupDate].total += o.orderAmount ?? 0
+      const eff = effectivePickupDate(o)
+      if (!eff?.startsWith(monthStr)) return
+      if (!map[eff]) map[eff] = { count: 0, total: 0, dcCount: 0 }
+      map[eff].count++
+      map[eff].total += o.orderAmount ?? 0
       try {
         const items = JSON.parse(o.items || '[]')
         if (items.some((it: any) => String(it.category ?? '').startsWith('Dry Cleaning'))) {
-          map[o.pickupDate].dcCount++
+          map[eff].dcCount++
         }
       } catch { /* ignore */ }
     })

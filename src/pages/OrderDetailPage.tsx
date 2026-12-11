@@ -5,6 +5,7 @@ import { db } from '../lib/firebase'
 import { withRetry } from '../lib/withRetry'
 import { useAuth } from '../context/AuthContext'
 import { ChevronLeft, Check, Package, Phone, Calendar, CreditCard, MapPin, Pencil } from 'lucide-react'
+import { effectivePickupDate } from '../lib/effectivePickupDate'
 
 interface OrderItem {
   id: string; category: string; name: string; quantity: number; unitPrice: number; note: string
@@ -17,6 +18,7 @@ interface OrderDoc {
   customerPhone: string
   orderDate: string
   pickupDate: string
+  redoPickupDate?: string
   orderAmount: number
   paidAmount: number
   stillDueAmount: number
@@ -157,7 +159,7 @@ export default function OrderDetailPage() {
                 <Package size={15} className="text-red-400 mt-0.5 shrink-0" />
                 <div>
                   <p className="text-xs text-gray-400 mb-0.5">Pick-up date</p>
-                  <p className="text-sm font-semibold text-red-500">{order.pickupDate}</p>
+                  <p className="text-sm font-semibold text-red-500">{effectivePickupDate(order)}</p>
                 </div>
               </div>
             </div>
