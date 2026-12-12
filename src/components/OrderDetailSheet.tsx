@@ -792,7 +792,7 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
                   <div key={group.garmentId} className="bg-white rounded-2xl overflow-hidden border border-gray-100">
                     <div className="px-4 py-2 bg-gray-100 flex items-center justify-between">
                       <p className="text-xs font-bold text-navy uppercase tracking-wide">{group.category}</p>
-                      {!readOnly && groups.length > 1 && (
+                      {!readOnly && groups.length > 1 && import.meta.env.VITE_SHOW_GARMENT_STATUS === 'true' && (
                         <button
                           onClick={e => {
                             const rect = e.currentTarget.getBoundingClientRect()
@@ -1135,7 +1135,7 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
     </div>
 
       {/* Garment status compact dropdown — fixed position to avoid overflow clipping */}
-      {activeGarmentMenu && dropdownPos && (
+      {activeGarmentMenu && dropdownPos && import.meta.env.VITE_SHOW_GARMENT_STATUS === 'true' && (
         <>
           <div className="fixed inset-0 z-[49]" onClick={() => { setActiveGarmentMenu(null); setDropdownPos(null) }} />
           <div className="fixed z-50 bg-white border border-gray-200 rounded-2xl shadow-xl overflow-hidden"
