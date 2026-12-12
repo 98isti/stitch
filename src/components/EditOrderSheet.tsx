@@ -10,6 +10,7 @@ import type { PriceItem } from '../hooks/useItems'
 import { doc, getDoc, updateDoc, serverTimestamp } from 'firebase/firestore'
 import { db } from '../lib/firebase'
 import { withRetry } from '../lib/withRetry'
+import { effectivePickupDate } from '../lib/effectivePickupDate'
 
 interface OrderItem {
   id: string; garmentId?: string; category: string; name: string; quantity: number; unitPrice: number; note: string
@@ -35,6 +36,9 @@ interface OrderDoc {
   items: string
   isPaid: boolean
   status: string
+  // Redo history
+  redoPickupDate?: string
+  originalPickupDate?: string
 }
 
 function isoDate(d: Date) { return d.toLocaleDateString('en-CA') }
@@ -78,7 +82,11 @@ export default function EditOrderSheet({ orderId, accountId, onClose, onBack }: 
         setOrder(o)
         setCustomerName(o.customerName || '')
         setCustomerPhone(o.customerPhone || '')
-        setPickupDate(o.pickupDate || '')
+        // For legacy redo records (redoPickupDate set, no originalPickupDate),
+        // the effective date is redoPickupDate. Initialize the picker there so
+        // the user sees and edits the correct date. Saving also writes
+        // originalPickupDate to upgrade the record (see handleSave).
+        setPickupDate(effectivePickupDate(o) || '')
         try { setItems(JSON.parse(o.items)) } catch { setItems([]) }
       }
       setLoading(false)
@@ -180,9 +188,17 @@ export default function EditOrderSheet({ orderId, accountId, onClose, onBack }: 
       const total = Math.round(items.reduce((s, it) => s + it.unitPrice * it.quantity, 0) * 100) / 100
       const existingPaid = Math.round((order.paidAmount ?? 0) * 100) / 100
       const newDue = Math.max(0, Math.round((total - existingPaid) * 100) / 100)
+      // If this is a legacy redo record (has redoPickupDate but no
+      // originalPickupDate), upgrade it: set originalPickupDate = current
+      // stale pickupDate so effectivePickupDate treats pickupDate as
+      // authoritative going forward. redoPickupDate is preserved as history.
+      const redoUpgrade = (order.redoPickupDate && !order.originalPickupDate)
+        ? { originalPickupDate: order.pickupDate }
+        : {}
       await updateDoc(doc(db, 'accounts', accountId, 'orders', orderId), {
         customerName, customerPhone, pickupDate,
         items: JSON.stringify(items),
+        ...redoUpgrade,
         orderAmount: total,
         paidAmount: existingPaid,
         stillDueAmount: newDue,
