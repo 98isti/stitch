@@ -355,12 +355,14 @@ export async function applyManagementAction(
       throw new Error(`Cannot transition from ${currentStatus} to ${action.status}`)
     }
 
+    // Build history entry without undefined fields — Firestore rejects undefined
+    // inside arrays (e.g. comment is optional and must be omitted when blank).
     const historyEntry: StatusHistoryEntry = {
       status: action.status,
       by: currentUserId,
       byName: action.reviewedByName,
       at: Timestamp.now(),  // serverTimestamp() not allowed inside arrays
-      comment: action.comment,
+      ...(action.comment ? { comment: action.comment } : {}),
     }
 
     const update: Record<string, any> = {

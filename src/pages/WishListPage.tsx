@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useStaff } from '../context/StaffContext'
+import { useLocations } from '../hooks/useLocations'
 import { getCategories, getSubcategories, getItems, getUnits, getAttributes } from '../lib/supply'
 import { db } from '../lib/firebase'
 import { collection, getDocs, orderBy, query } from 'firebase/firestore'
@@ -23,20 +24,13 @@ import {
 
 type Tab = 'browse' | 'list' | 'requests'
 
-const ACTIVE_LOC_KEY = 'stitch_active_location'
-
-function getActiveLocation(): { id: string; name: string } | null {
-  try {
-    const raw = localStorage.getItem(ACTIVE_LOC_KEY)
-    return raw ? JSON.parse(raw) : null
-  } catch { return null }
-}
-
 export default function WishListPage() {
   const navigate = useNavigate()
   const { accountId } = useAuth()
   const { staff } = useStaff()
-  const activeLoc = getActiveLocation()
+  // Use useLocations canonical activeLocation — it stores a raw loc ID string;
+  // the local getActiveLocation() parsed it as JSON which threw on a bare ID string.
+  const { activeLocation: activeLoc } = useLocations(accountId)
 
   const [tab, setTab] = useState<Tab>('browse')
   // Catalogue data
@@ -139,9 +133,12 @@ export default function WishListPage() {
     setTab('list')
   }
 
-  async function handleSubmit() {
+  // Optionally pass the location explicitly (from location picker) to avoid
+  // the stale-closure bug where setTimeout captures an old effectiveLoc.
+  async function handleSubmit(explicitLoc?: { id: string; name: string }) {
     if (!accountId || draft.length === 0) return
-    if (!effectiveLoc) {
+    const submitLoc = explicitLoc ?? effectiveLoc
+    if (!submitLoc) {
       if (allLocations.length === 0 && accountId) {
         getDocs(query(collection(db, 'accounts', accountId, 'locations'), orderBy('name')))
           .then(snap => setAllLocations(snap.docs.map(d => ({ id: d.id, name: (d.data() as any).name }))))
@@ -154,8 +151,8 @@ export default function WishListPage() {
     try {
       await submitWishList({
         accountId,
-        locationId: effectiveLoc.id,
-        locationName: effectiveLoc.name,
+        locationId: submitLoc.id,
+        locationName: submitLoc.name,
         employeeId: staff?.id ?? 'manager',
         employeeName: staff?.name ?? 'Manager',
         items: draft,
@@ -168,10 +165,10 @@ export default function WishListPage() {
       await notifyManagement(
         accountId,
         hasUrgent ? 'wish_list_urgent' : 'wish_list_submitted',
-        hasUrgent ? `⚡ Urgent request from ${effectiveLoc.name}` : `New wish list from ${effectiveLoc.name}`,
+        hasUrgent ? `⚡ Urgent request from ${submitLoc.name}` : `New wish list from ${submitLoc.name}`,
         `${staff?.name ?? 'Staff'} submitted a wish list with ${draft.length} item${draft.length !== 1 ? 's' : ''}${hasUrgent ? ' (includes urgent items)' : ''}.`,
-        'wish_list_submit_' + accountId + '_' + effectiveLoc.id + '_' + Date.now(),
-        { locationId: effectiveLoc.id, locationName: effectiveLoc.name, priority: hasUrgent ? 'urgent' : 'normal' }
+        'wish_list_submit_' + accountId + '_' + submitLoc.id + '_' + Date.now(),
+        { locationId: submitLoc.id, locationName: submitLoc.name, priority: hasUrgent ? 'urgent' : 'normal' }
       ).catch(() => {})  // non-blocking — don't fail the submit if notification fails
     } catch (e) {
       setSubmitError('Submission failed. Your list is saved — please try again.')
@@ -403,7 +400,7 @@ export default function WishListPage() {
                 </div>
               )}
 
-              <button onClick={handleSubmit} disabled={submitting || draft.length === 0}
+              <button onClick={() => handleSubmit()} disabled={submitting || draft.length === 0}
                 className="w-full bg-navy text-white py-4 rounded-2xl font-bold text-base disabled:opacity-40 shadow-lg shadow-navy/20">
                 {submitting ? 'Submitting…' : `Submit ${draft.length} item${draft.length !== 1 ? 's' : ''} →`}
               </button>
@@ -538,7 +535,7 @@ export default function WishListPage() {
             <p className="text-sm text-gray-400 mb-5">Which shop is this request for?</p>
             <div className="space-y-2">
               {allLocations.map(loc => (
-                <button key={loc.id} onClick={() => { setManualLoc(loc); setShowLocPicker(false); setTimeout(handleSubmit, 50) }}
+                <button key={loc.id} onClick={() => { setManualLoc(loc); setShowLocPicker(false); handleSubmit(loc) }}
                   className="w-full text-left px-4 py-3 rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 font-semibold text-sm text-gray-900">
                   {loc.name}
                 </button>
