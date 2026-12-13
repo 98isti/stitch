@@ -44,10 +44,14 @@ interface PartnerGroup {
 interface Invoice {
   id: string
   invoiceNumber: string
+  sequence?: number
+  billingPeriod?: string    // 'YYYY-MM'
   partnerId: string
   partnerName: string
   total: number
   orderCount: number
+  issueDate?: string
+  dueDate?: string
   createdAt: { seconds: number } | null
   paid: boolean
   paidAt: { seconds: number } | null
@@ -66,6 +70,15 @@ export default function PartnerBillingPage() {
   const [loading, setLoading] = useState(true)
   const [creating, setCreating] = useState<string | null>(null) // partnerId being invoiced
   const [expanded, setExpanded] = useState<string | null>(null)
+  // Month selection: required before creating invoice
+  // Format: 'YYYY-MM' — month in Sydney time
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => {
+    // Default to current month in Sydney (UTC+11 in Dec)
+    const now = new Date()
+    const sydneyOffset = 11 * 60 * 60 * 1000  // AEDT
+    const sydney = new Date(now.getTime() + sydneyOffset)
+    return `${sydney.getUTCFullYear()}-${String(sydney.getUTCMonth() + 1).padStart(2, '0')}`
+  })
   const [_selectedPartner] = useState<string | null>(null)
 
   useEffect(() => {
@@ -115,6 +128,10 @@ export default function PartnerBillingPage() {
 
   async function createInvoice(group: PartnerGroup) {
     if (!accountId || creating || group.uninvoiced.length === 0) return
+    if (!selectedMonth) {
+      alert('Please select a billing month before creating an invoice.')
+      return
+    }
     setCreating(group.partnerId)
     try {
       const today = new Date().toLocaleDateString('en-CA')
@@ -142,7 +159,8 @@ export default function PartnerBillingPage() {
           throw new Error('NO_ELIGIBLE_ORDERS')
         }
         const eligible_orders = still_eligible.map(d => ({ id: d.id, ...d.data() } as BilledOrder))
-        const total = eligible_orders.reduce((s, o) => s + (o.partnerAmountOwed ?? 0), 0)
+        // Use sum of lineTotals for precision; fall back to partnerAmountOwed if no items
+        // This ensures the invoice total matches what was recorded at POS.
 
         // Atomic counter for unique invoice number — prevents duplicate numbers
         // even if two managers invoice different partners simultaneously
@@ -167,6 +185,7 @@ export default function PartnerBillingPage() {
               description: 'Alterations',
               quantity: 1,
               unitPriceIncGST: Math.round((o.partnerAmountOwed ?? 0) * 100) / 100,
+              lineTotalIncGST: Math.round((o.partnerAmountOwed ?? 0) * 100) / 100,
             })
           } else {
             // One line per service within the order
@@ -181,6 +200,7 @@ export default function PartnerBillingPage() {
                 description: [item.category, item.name].filter(Boolean).join(' — ') || 'Alteration',
                 quantity: qty,
                 unitPriceIncGST: Math.round(perItem * 100) / 100,
+                lineTotalIncGST: Math.round(perItem * qty * 100) / 100,  // exact: qty × perItem
               })
             }
           }
@@ -189,13 +209,14 @@ export default function PartnerBillingPage() {
         const invRef = doc(collection(db, 'accounts', accountId, 'partnerInvoices'))
         tx.set(invRef, {
           invoiceNumber:   atomicInvNumber,
-          sequence:        nextSeq,  // for ordering/debugging
+          sequence:        nextSeq,
+          billingPeriod:   selectedMonth,  // 'YYYY-MM' — the month this invoice covers
           partnerId:       group.partnerId,
           partnerName:     group.partnerName,
           orderIds:        eligible_orders.map(o => o.id),
           orderNumbers:    eligible_orders.map(o => o.orderNumberString),
           lineSnapshots,   // immutable — does not change if orders are edited later
-          total:           Math.round(total * 100) / 100,
+          total:           Math.round(lineSnapshots.reduce((s,l) => s + l.lineTotalIncGST, 0) * 100) / 100,
           orderCount:      eligible_orders.length,
           issueDate:       today,
           dueDate,
@@ -324,14 +345,28 @@ export default function PartnerBillingPage() {
                               <p className="text-sm font-semibold text-gray-700">${(o.partnerAmountOwed ?? 0).toFixed(2)}</p>
                             </div>
                           ))}
-                          <div className="flex items-center justify-between mt-3 pt-2 border-t border-gray-200">
-                            <p className="text-sm font-bold text-gray-900">Total: ${uninvoicedTotal.toFixed(2)}</p>
-                            <button
-                              onClick={() => createInvoice(group)}
-                              disabled={creating === group.partnerId}
-                              className="bg-indigo-600 text-white text-xs font-bold px-4 py-2 rounded-xl disabled:opacity-50">
-                              {creating === group.partnerId ? 'Creating…' : 'Create Invoice'}
-                            </button>
+                          <div className="mt-3 pt-2 border-t border-gray-200 space-y-2">
+                            <div className="flex items-center gap-2">
+                              <label className="text-xs font-semibold text-gray-500 whitespace-nowrap">Billing month</label>
+                              <input
+                                type="month"
+                                value={selectedMonth}
+                                onChange={e => setSelectedMonth(e.target.value)}
+                                className="flex-1 border border-gray-200 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-indigo-400"
+                              />
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <p className="text-sm font-bold text-gray-900">Total: ${uninvoicedTotal.toFixed(2)}</p>
+                              <button
+                                onClick={() => createInvoice(group)}
+                                disabled={creating === group.partnerId || !selectedMonth}
+                                className="bg-indigo-600 text-white text-xs font-bold px-4 py-2 rounded-xl disabled:opacity-50">
+                                {creating === group.partnerId ? 'Creating…' : 'Create Invoice'}
+                              </button>
+                            </div>
+                            {!selectedMonth && (
+                              <p className="text-xs text-red-500">Select a billing month before creating an invoice</p>
+                            )}
                           </div>
                         </div>
                       )}
@@ -344,7 +379,7 @@ export default function PartnerBillingPage() {
                             <div key={inv.id} className="flex items-center justify-between py-2.5 border-b border-gray-50 last:border-0">
                               <div>
                                 <p className="text-sm font-medium text-gray-800">{inv.invoiceNumber}</p>
-                                <p className="text-xs text-gray-400">{inv.orderCount} orders · {fmtDate(inv.createdAt)}</p>
+        <p className="text-xs text-gray-400">{inv.orderCount} orders · {inv.billingPeriod ? (() => { const [by,bm]=inv.billingPeriod.split("-"); const ms=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]; return `${ms[parseInt(bm)-1]} ${by}` })() : fmtDate(inv.createdAt)}</p>
                               </div>
                               <div className="flex items-center gap-2">
                                 <p className="text-sm font-semibold">${inv.total.toFixed(2)}</p>

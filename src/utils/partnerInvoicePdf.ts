@@ -28,13 +28,15 @@ const COL_W = A4_W - MARGIN * 2
 export interface InvoiceLineItem {
   orderRef: string        // e.g. "KRG 101"
   date: string            // YYYY-MM-DD
-  description: string     // e.g. "Alterations — 3 items"
-  quantity: number        // always 1 (one job)
-  unitPriceIncGST: number // amount billed inc GST
+  description: string     // e.g. "Trousers — Hem"
+  quantity: number        // actual service quantity (qty>1 for multi-piece)
+  unitPriceIncGST: number // per-unit price inc GST
+  lineTotalIncGST: number // quantity × unitPriceIncGST (exact, no rounding accumulation)
 }
 
 export interface InvoiceData {
   invoiceNumber: string
+  billingPeriod?: string    // 'YYYY-MM' — the month this invoice covers
   issueDate: string         // YYYY-MM-DD
   dueDate: string           // YYYY-MM-DD (issue + 30d)
   // Sender (Sew Smart)
@@ -91,8 +93,16 @@ export async function generatePartnerInvoicePdf(data: InvoiceData): Promise<Uint
   text(data.senderName, MARGIN, A4_H - 52, { size: 11, font: reg, color: rgb(0.78, 0.84, 1) })
 
   // Invoice details (top right)
+  const billingLabel = data.billingPeriod
+    ? (() => {
+        const [by, bm] = data.billingPeriod.split('-')
+        const months = ['January','February','March','April','May','June','July','August','September','October','November','December']
+        return `${months[parseInt(bm)-1]} ${by}`
+      })()
+    : ''
   const invoiceLines = [
     [`Invoice No: ${data.invoiceNumber}`, 14, bold, white],
+    ...(billingLabel ? [[`Period:      ${billingLabel}`, 10, reg, rgb(0.78, 0.84, 1)]] : []),
     [`Issue date:  ${fmtDate(data.issueDate)}`, 10, reg, rgb(0.78, 0.84, 1)],
     [`Due date:    ${fmtDate(data.dueDate)}`,   10, reg, rgb(0.78, 0.84, 1)],
   ] as const
@@ -179,7 +189,8 @@ export async function generatePartnerInvoicePdf(data: InvoiceData): Promise<Uint
     cellText(item.description, cols.desc)
     cellText(String(item.quantity), cols.qty, true)
     cellText(`$${fmt(exGST)}`, cols.price, true)
-    cellText(`$${fmt(item.unitPriceIncGST)}`, cols.amt, true)
+    // Amount column = lineTotalIncGST (qty × unitPrice), not unitPrice alone
+    cellText(`$${fmt(item.lineTotalIncGST)}`, cols.amt, true)
     y -= 18
   }
 
@@ -188,7 +199,8 @@ export async function generatePartnerInvoicePdf(data: InvoiceData): Promise<Uint
   y -= 18
 
   // ── Totals ────────────────────────────────────────────────────────────────────
-  const totalIncGST  = data.items.reduce((s, i) => s + i.unitPriceIncGST, 0)
+  // Total = sum of lineTotals (qty × unit price), using saved values for exact reconciliation
+  const totalIncGST  = data.items.reduce((s, i) => s + i.lineTotalIncGST, 0)
   const totalExGST   = totalIncGST / (1 + GST_RATE)
   const gst          = totalIncGST - totalExGST
   const totX         = MARGIN + 300
