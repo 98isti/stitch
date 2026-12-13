@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   collection, doc, onSnapshot, query, orderBy, where,
-  writeBatch, serverTimestamp, updateDoc, getDocs
+  serverTimestamp, updateDoc, getDocs, runTransaction, setDoc, writeBatch
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'
 import { useAuth } from '../context/AuthContext'
@@ -624,7 +624,11 @@ export default function RetailPartnerDetailPage() {
         const status = (o.status as string) ?? ''
         if (status === 'Cancelled' || status === 'Voided') return
         totalOrders++
-        totalRevenue += (o.orderAmount as number) ?? 0
+        // Deduct actual refunds from orderAmount — refundAmount is set by RefundSheet.
+        // Clamp to 0 to avoid negative contribution from fully-refunded orders.
+        const orderAmt  = (o.orderAmount as number) ?? 0
+        const refundAmt = (o.refundAmount as number) ?? 0
+        totalRevenue += Math.max(0, orderAmt - refundAmt)
         totalDiscounts += (o.referralDiscountAmount as number) ?? 0
         const od = (o.orderDate as string) ?? ''
         if (od && (!lastDate || od > lastDate)) lastDate = od
@@ -637,6 +641,25 @@ export default function RetailPartnerDetailPage() {
       })
     }).catch(() => setPerf(null)).finally(() => setPerfLoading(false))
   }, [accountId, partnerId])
+
+  // Sync rewardState counter with actual issuance count.
+  // Runs once after issuances load. If the counter doc is behind (e.g. older
+  // issuances predating this counter), bumps it up so the transaction guard
+  // sees the correct floor. Safe to call multiple times (setDoc with merge).
+  useEffect(() => {
+    if (!accountId || !partnerId || accountId !== SEW_SMART_ACCOUNT_ID) return
+    if (issuances.length === 0) return  // nothing to sync
+    const rewardStateRef = doc(db, 'accounts', accountId, 'retailPartners', partnerId, 'rewardState', 'counter')
+    // Only update if the live count exceeds what the counter knows
+    import('firebase/firestore').then(({ getDoc }) => {
+      getDoc(rewardStateRef).then(snap => {
+        const existing = (snap.exists() ? (snap.data()?.issuedCount ?? 0) : 0) as number
+        if (issuances.length > existing) {
+          setDoc(rewardStateRef, { issuedCount: issuances.length }, { merge: true }).catch(() => {})
+        }
+      }).catch(() => {})
+    })
+  }, [accountId, partnerId, issuances.length])
 
   // Load gift card issuance history (real-time)
   useEffect(() => {
@@ -662,62 +685,87 @@ export default function RetailPartnerDetailPage() {
   }, [accountId])
 
   /**
-   * Issue one $50 gift card reward for this partner.
-   * Atomic: voucher + issuance record written in a single Firestore batch.
-   * Guard: re-checks outstanding count just before writing (concurrent issuance protection).
+   * Issue one $50 gift card reward — TRANSACTION-SAFE.
+   *
+   * Uses a deterministic milestone counter document:
+   *   accounts/{accountId}/retailPartners/{partnerId}/rewardState
+   *   { issuedCount: number }
+   *
+   * Inside runTransaction:
+   *   1. Read rewardState (the live issued count)
+   *   2. Re-check outstanding > 0 against the live count
+   *   3. Atomically:
+   *      a. Increment issuedCount on rewardState
+   *      b. Create the voucher doc
+   *      c. Create the issuance record
+   *
+   * This prevents two simultaneous clicks from both passing the guard —
+   * one will conflict and retry (Firestore transaction serialises on the
+   * rewardState doc), and on retry the guard will see outstanding = 0.
    */
   async function handleIssueGiftCard() {
-    if (!accountId || !partnerId || !partner) return
+    if (!accountId || !partnerId || !partner || !perf) return
     setIssuingGiftCard(true)
     setGiftCardError('')
     try {
-      const eligibleSales = perf ? Math.max(0, perf.totalRevenue) : 0
-      const earned      = Math.floor(eligibleSales / REWARD_THRESHOLD)
-      const outstanding = Math.max(0, earned - issuances.length)
-      if (outstanding <= 0) {
-        setGiftCardError('No outstanding rewards to issue.')
-        return
-      }
-
-      const code = `SS-${Math.random().toString(36).slice(2, 6).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`
-      const today  = new Date().toLocaleDateString('en-CA')
-      const expiry = (() => { const d = new Date(); d.setFullYear(d.getFullYear() + 1); return d.toLocaleDateString('en-CA') })()
+      const code     = `SS-${Math.random().toString(36).slice(2, 6).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`
+      const today    = new Date().toLocaleDateString('en-CA')
+      const expiry   = (() => { const d = new Date(); d.setFullYear(d.getFullYear() + 1); return d.toLocaleDateString('en-CA') })()
       const issuedBy = activeStaffList[0]?.name ?? 'Management'
 
-      // Atomic write: voucher + issuance record in one batch
-      const voucherRef    = doc(collection(db, 'accounts', accountId, 'vouchers'))
-      const issuanceRef   = doc(collection(db, 'accounts', accountId, 'retailPartners', partnerId, 'giftCardIssuances'))
-      const batch         = writeBatch(db)
+      const eligibleSales = Math.max(0, perf.totalRevenue)
+      const earned        = Math.floor(eligibleSales / REWARD_THRESHOLD)
 
-      batch.set(voucherRef, {
-        code,
-        amount:       REWARD_AMOUNT,
-        balance:      REWARD_AMOUNT,
-        customerName: partner.name,
-        customerPhone: partner.phone ?? '',
-        locationName: partner.locationName,
-        issueDate:    today,
-        expiryDate:   expiry,
-        isRedeemed:   false,
-        source:       'partnerReward',
-        partnerId,
-        createdAt:    serverTimestamp(),
+      // Deterministic milestone counter doc
+      const rewardStateRef = doc(db, 'accounts', accountId, 'retailPartners', partnerId, 'rewardState', 'counter')
+      const voucherRef     = doc(collection(db, 'accounts', accountId, 'vouchers'))
+      const issuanceRef    = doc(collection(db, 'accounts', accountId, 'retailPartners', partnerId, 'giftCardIssuances'))
+
+      await runTransaction(db, async (tx) => {
+        // 1. Read the live issued count
+        const stateSnap  = await tx.get(rewardStateRef)
+        const liveIssued = (stateSnap.exists() ? (stateSnap.data()?.issuedCount ?? 0) : 0) as number
+        const outstanding = Math.max(0, earned - liveIssued)
+
+        if (outstanding <= 0) {
+          throw new Error('NO_OUTSTANDING') // caught below
+        }
+
+        // 2. Atomically write all three docs
+        tx.set(rewardStateRef, { issuedCount: liveIssued + 1 }, { merge: true })
+
+        tx.set(voucherRef, {
+          code,
+          amount:        REWARD_AMOUNT,
+          balance:       REWARD_AMOUNT,
+          customerName:  partner.name,
+          customerPhone: partner.phone ?? '',
+          locationName:  partner.locationName,
+          issueDate:     today,
+          expiryDate:    expiry,
+          isRedeemed:    false,
+          source:        'partnerReward',
+          partnerId,
+          createdAt:     serverTimestamp(),
+        })
+
+        tx.set(issuanceRef, {
+          amount:      REWARD_AMOUNT,
+          issuedAt:    serverTimestamp(),
+          issuedBy,
+          voucherId:   voucherRef.id,
+          voucherCode: code,
+          issueDate:   today,
+          expiryDate:  expiry,
+        })
       })
-
-      batch.set(issuanceRef, {
-        amount:      REWARD_AMOUNT,
-        issuedAt:    serverTimestamp(),
-        issuedBy,
-        voucherId:   voucherRef.id,
-        voucherCode: code,
-        issueDate:   today,
-        expiryDate:  expiry,
-      })
-
-      await batch.commit()
-    } catch (e) {
-      console.error('Gift card issuance error:', e)
-      setGiftCardError('Failed to issue gift card. Please try again.')
+    } catch (e: any) {
+      if (e?.message === 'NO_OUTSTANDING') {
+        setGiftCardError('No outstanding rewards to issue (or another device just issued one).')
+      } else {
+        console.error('Gift card issuance error:', e)
+        setGiftCardError('Failed to issue gift card. Please try again.')
+      }
     } finally {
       setIssuingGiftCard(false)
     }
