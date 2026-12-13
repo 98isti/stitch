@@ -338,26 +338,35 @@ export default function PartnerBillingPage() {
       // Load full invoice doc for immutable line snapshots
       const invDoc = await getDoc(doc(db, 'accounts', accountId, 'partnerInvoices', inv.id))
       const invData = invDoc.data() as any
-      const lines: InvoiceLineItem[] = invData?.lineSnapshots ?? []
+      // ⚠️ Read ONLY from pdfSnapshot — zero live settings/orders reads.
+      // The snapshot was written atomically at invoice creation and is immutable.
+      // Changing live settings or orders cannot affect this download.
+      const snap = invData?.pdfSnapshot
+      if (!snap) {
+        alert('This invoice was created before the PDF snapshot feature was added. It cannot be downloaded — the original data is not stored. Re-create a new invoice for the same period if needed.')
+        return
+      }
+      if (!snap.senderName || !snap.senderABN) {
+        alert(`Invoice PDF blocked: required sender details are missing from the stored snapshot.\nMissing: ${[!snap.senderName && 'Business name', !snap.senderABN && 'ABN'].filter(Boolean).join(', ')}\n\nThis invoice was created with incomplete billing settings.`)
+        return
+      }
 
-      // Load billing settings
-      const settingsDoc = await getDoc(doc(db, 'accounts', accountId, 'profile', 'billingSettings')).catch(() => null)
-      const settings = settingsDoc?.data() ?? {}
-
+      // Generate from snapshot — deterministic: same snapshot → same bytes every time
       const bytes = await generatePartnerInvoicePdf({
-        invoiceNumber: invData.invoiceNumber,
-        issueDate:     invData.issueDate ?? inv.createdAt ? new Date((inv.createdAt as any).seconds * 1000).toLocaleDateString('en-CA') : new Date().toLocaleDateString('en-CA'),
-        dueDate:       invData.dueDate ?? '',
-        senderName:    settings.senderName ?? 'Sew Smart Alterations',
-        senderABN:     settings.abn ?? '',
-        senderAddress: settings.address,
-        senderEmail:   settings.email,
-        partnerName:   inv.partnerName,
-        partnerAddress: invData.partnerAddress,
-        items:         lines,
-        paymentInstructions: settings.paymentInstructions,
+        invoiceNumber:        snap.invoiceNumber,
+        billingPeriod:        snap.billingPeriod,
+        issueDate:            snap.issueDate,
+        dueDate:              snap.dueDate,
+        senderName:           snap.senderName,
+        senderABN:            snap.senderABN,
+        senderAddress:        snap.senderAddress,
+        senderEmail:          snap.senderEmail,
+        paymentInstructions:  snap.paymentInstructions,
+        partnerName:          snap.partnerName,
+        partnerAddress:       snap.partnerAddress,
+        items:                snap.lineSnapshots ?? [],
       })
-      downloadInvoicePdf(bytes, invData.invoiceNumber)
+      downloadInvoicePdf(bytes, snap.invoiceNumber)
     } catch (e) {
       console.error('PDF download error:', e)
     }
@@ -384,7 +393,19 @@ export default function PartnerBillingPage() {
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto">
-        {loading ? (
+        {/* Month picker — always visible regardless of job count.
+           Must be at top level so it's reachable when current month has zero orders. */}
+        <div className="px-4 py-3 bg-white border-b border-gray-100 flex items-center gap-3">
+          <label className="text-xs font-semibold text-gray-500 whitespace-nowrap">Billing month</label>
+          <input
+            type="month"
+            value={selectedMonth}
+            onChange={e => setSelectedMonth(e.target.value)}
+            className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-sm focus:outline-none focus:border-indigo-400"
+          />
+        </div>
+
+      {loading ? (
           <div className="flex justify-center py-16"><div className="w-6 h-6 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" /></div>
         ) : groups.length === 0 ? (
           <div className="text-center py-16 text-gray-400">
@@ -429,29 +450,15 @@ export default function PartnerBillingPage() {
                               <p className="text-sm font-semibold text-gray-700">${(o.partnerAmountOwed ?? 0).toFixed(2)}</p>
                             </div>
                           ))}
-                          <div className="mt-3 pt-2 border-t border-gray-200 space-y-2">
-                            <div className="flex items-center gap-2">
-                              <label className="text-xs font-semibold text-gray-500 whitespace-nowrap">Billing month</label>
-                              <input
-                                type="month"
-                                value={selectedMonth}
-                                onChange={e => setSelectedMonth(e.target.value)}
-                                className="flex-1 border border-gray-200 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-indigo-400"
-                              />
-                            </div>
-                            <div className="flex items-center justify-between">
+                          <div className="mt-3 pt-2 border-t border-gray-200 flex items-center justify-between">
                               <p className="text-sm font-bold text-gray-900">Total: ${uninvoicedTotal.toFixed(2)}</p>
                               <button
                                 onClick={() => createInvoice(group)}
-                                disabled={creating === group.partnerId || !selectedMonth}
+                                disabled={creating === group.partnerId}
                                 className="bg-indigo-600 text-white text-xs font-bold px-4 py-2 rounded-xl disabled:opacity-50">
-                                {creating === group.partnerId ? 'Creating…' : 'Create Invoice'}
+                                {creating === group.partnerId ? 'Creating…' : `Create ${selectedMonth ? selectedMonth : ''} Invoice`}
                               </button>
                             </div>
-                            {!selectedMonth && (
-                              <p className="text-xs text-red-500">Select a billing month before creating an invoice</p>
-                            )}
-                          </div>
                         </div>
                       )}
 
