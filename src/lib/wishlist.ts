@@ -250,13 +250,23 @@ export async function getShopRequestItems(
   locationId: string,
   limitN = 50,
 ): Promise<WishListRequestItem[]> {
+  // NOTE: do NOT add orderBy('submittedAt') here.
+  // The required composite index [locationId, submittedAt] may not be deployed
+  // in the target Firebase project. A single equality filter on locationId uses
+  // the auto-index and never throws 'The query requires an index'.
+  // Sort client-side so callers still see descending-submittedAt order.
   const snap = await getDocs(query(
     collection(db, `accounts/${accountId}/supplyRequestItems`),
     where('locationId', '==', locationId),
-    orderBy('submittedAt', 'desc'),
     limit(limitN),
   ))
-  return snap.docs.map(d => ({ id: d.id, ...d.data() } as WishListRequestItem))
+  return snap.docs
+    .map(d => ({ id: d.id, ...d.data() } as WishListRequestItem))
+    .sort((a, b) => {
+      const ta = (a.submittedAt as any)?.seconds ?? 0
+      const tb = (b.submittedAt as any)?.seconds ?? 0
+      return tb - ta  // descending
+    })
 }
 
 export async function getRecentRequestItems(
@@ -264,14 +274,21 @@ export async function getRecentRequestItems(
   locationId: string,
   limitN = 20,
 ): Promise<WishListRequestItem[]> {
+  // Same index-avoidance strategy as getShopRequestItems:
+  // Single equality filter only — isCustom filtered client-side.
   const snap = await getDocs(query(
     collection(db, `accounts/${accountId}/supplyRequestItems`),
     where('locationId', '==', locationId),
-    where('isCustom', '==', false),
-    orderBy('submittedAt', 'desc'),
     limit(limitN),
   ))
-  return snap.docs.map(d => ({ id: d.id, ...d.data() } as WishListRequestItem))
+  return snap.docs
+    .map(d => ({ id: d.id, ...d.data() } as WishListRequestItem))
+    .filter(item => !item.isCustom)
+    .sort((a, b) => {
+      const ta = (a.submittedAt as any)?.seconds ?? 0
+      const tb = (b.submittedAt as any)?.seconds ?? 0
+      return tb - ta
+    })
 }
 
 // Check for outstanding (requested) items for the same product at this shop

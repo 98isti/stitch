@@ -55,6 +55,7 @@ export default function WishListPage() {
   const [requests, setRequests] = useState<WishListRequestItem[]>([])
   const [recent, setRecent] = useState<WishListRequestItem[]>([])
   const [requestsLoading, setRequestsLoading] = useState(false)
+  const [requestsError, setRequestsError] = useState<string | null>(null)
 
   // Submission
   const [confirmingReceipt, setConfirmingReceipt] = useState<WishListRequestItem[]>([])
@@ -95,10 +96,22 @@ export default function WishListPage() {
   useEffect(() => {
     if (tab !== 'requests' || !accountId || !activeLoc?.id) return
     setRequestsLoading(true)
+    setRequestsError(null)
     Promise.all([
       getShopRequestItems(accountId, activeLoc.id),
       getRecentRequestItems(accountId, activeLoc.id),
-    ]).then(([reqs, rec]) => { setRequests(reqs); setRecent(rec) }).finally(() => setRequestsLoading(false))
+    ])
+      .then(([reqs, rec]) => { setRequests(reqs); setRecent(rec) })
+      .catch(err => {
+        // Show explicit error so a Firestore index failure never looks like empty.
+        console.error('Shop requests load error:', err)
+        setRequestsError(
+          err?.code === 'failed-precondition'
+            ? 'Could not load requests: a required Firestore index is missing. Contact support.'
+            : 'Could not load requests. Please try again.'
+        )
+      })
+      .finally(() => setRequestsLoading(false))
   }, [tab, accountId, activeLoc?.id])
 
   // Persist draft on change
@@ -414,6 +427,16 @@ export default function WishListPage() {
         <div className="flex-1 overflow-y-auto px-5 py-5">
           {requestsLoading ? (
             <p className="text-sm text-gray-400 text-center py-16">Loading…</p>
+          ) : requestsError ? (
+            <div className="flex flex-col items-center gap-3 py-16">
+              <p className="text-sm text-red-500 text-center">{requestsError}</p>
+              <button
+                onClick={() => { setRequestsError(null); setRequestsLoading(true) }}
+                className="text-xs text-navy underline"
+              >
+                Retry
+              </button>
+            </div>
           ) : (
             <>
               {/* Quick reorder */}
@@ -511,8 +534,14 @@ export default function WishListPage() {
           onSaved={async () => {
             setConfirmingReceipt([])
             if (accountId && activeLoc?.id) {
-              const [reqs, rec] = await Promise.all([getShopRequestItems(accountId, activeLoc.id), getRecentRequestItems(accountId, activeLoc.id)])
-              setRequests(reqs); setRecent(rec)
+              try {
+                const [reqs, rec] = await Promise.all([getShopRequestItems(accountId, activeLoc.id), getRecentRequestItems(accountId, activeLoc.id)])
+                setRequests(reqs); setRecent(rec); setRequestsError(null)
+              } catch (e: any) {
+                setRequestsError(e?.code === 'failed-precondition'
+                  ? 'Could not load requests: a required Firestore index is missing. Contact support.'
+                  : 'Could not load requests. Please try again.')
+              }
             }
           }}
         />
