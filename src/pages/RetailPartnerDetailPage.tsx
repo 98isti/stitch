@@ -116,6 +116,11 @@ function EditRetailerSheet({ accountId, partner, locations, allPartners, onClose
   const [email, setEmail] = useState(partner.email ?? '')
   const [status, setStatus] = useState<PartnerStatus>(partner.status)
   const [nextFollowUpDate, setNextFollowUpDate] = useState(partner.nextFollowUpDate ?? '')
+  // Billing fields
+  const [monthlyBillingEnabled, setMonthlyBillingEnabled] = useState(partner.monthlyBillingEnabled ?? false)
+  const [shoppingCentre, setShoppingCentre] = useState(partner.shoppingCentre ?? '')
+  const [billingContactEmail, setBillingContactEmail] = useState(partner.billingContactEmail ?? '')
+  const [billingAddress, setBillingAddress] = useState(partner.billingAddress ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
@@ -151,6 +156,10 @@ function EditRetailerSheet({ accountId, partner, locations, allPartners, onClose
         email: email.trim() || null,
         status,
         nextFollowUpDate: nextFollowUpDate || null,
+        monthlyBillingEnabled,
+        shoppingCentre: shoppingCentre.trim() || null,
+        billingContactEmail: billingContactEmail.trim() || null,
+        billingAddress: billingAddress.trim() || null,
         updatedAt: serverTimestamp(),
       })
       onClose()
@@ -247,6 +256,41 @@ function EditRetailerSheet({ accountId, partner, locations, allPartners, onClose
             <p className="text-xs font-semibold text-gray-500 mb-1">Referral Code</p>
             <p className="text-sm font-mono font-bold text-gray-800 tracking-widest">{partner.referralCode}</p>
             <p className="text-xs text-gray-400 mt-1">This code is permanent and cannot be changed.</p>
+          </div>
+
+          {/* Billing section */}
+          <div className="border-t border-gray-100 pt-4">
+            <div className="flex items-center justify-between mb-3">
+              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Monthly Billing</p>
+              <button
+                onClick={() => setMonthlyBillingEnabled(v => !v)}
+                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                  monthlyBillingEnabled ? 'bg-indigo-600' : 'bg-gray-200'
+                }`}>
+                <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                  monthlyBillingEnabled ? 'translate-x-6' : 'translate-x-1'
+                }`} />
+              </button>
+            </div>
+            {monthlyBillingEnabled && (
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-500 mb-1">Shopping Centre (for POS picker)</label>
+                  <input className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200"
+                    placeholder="e.g. Chatswood Chase" value={shoppingCentre} onChange={e => setShoppingCentre(e.target.value)} />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-500 mb-1">Billing Contact Email</label>
+                  <input type="email" className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200"
+                    placeholder="accounts@partner.com" value={billingContactEmail} onChange={e => setBillingContactEmail(e.target.value)} />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-500 mb-1">Billing Address</label>
+                  <textarea rows={2} className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200 resize-none"
+                    placeholder="Street, City NSW 2000" value={billingAddress} onChange={e => setBillingAddress(e.target.value)} />
+                </div>
+              </div>
+            )}
           </div>
         </div>
 

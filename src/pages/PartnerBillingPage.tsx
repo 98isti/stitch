@@ -13,12 +13,13 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  collection, query, where, getDocs, addDoc, updateDoc, doc,
-  serverTimestamp,
+  collection, query, where, getDocs, updateDoc, doc, getDoc,
+  serverTimestamp, runTransaction,
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'
 import { useAuth } from '../context/AuthContext'
-import { ChevronLeft, FileText, CheckCircle } from 'lucide-react'
+import { ChevronLeft, FileText, CheckCircle, Download } from 'lucide-react'
+import { generatePartnerInvoicePdf, downloadInvoicePdf, type InvoiceLineItem } from '../utils/partnerInvoicePdf'
 
 interface BilledOrder {
   id: string
@@ -109,40 +110,118 @@ export default function PartnerBillingPage() {
     setLoading(false)
   }
 
+  const [downloadingId, setDownloadingId] = useState<string | null>(null)
+
   async function createInvoice(group: PartnerGroup) {
     if (!accountId || creating || group.uninvoiced.length === 0) return
     setCreating(group.partnerId)
     try {
-      const total = group.uninvoiced.reduce((s, o) => s + (o.partnerAmountOwed ?? 0), 0)
-      const invNumber = `INV-${group.partnerName.slice(0, 3).toUpperCase()}-${Date.now().toString().slice(-6)}`
+      const today = new Date().toLocaleDateString('en-CA')
+      const dueDate = new Date(Date.now() + 30 * 86400000).toLocaleDateString('en-CA')
+      const year = new Date().getFullYear()
+      const mon  = String(new Date().getMonth() + 1).padStart(2, '0')
+      const invNumber = `SS-${group.partnerName.slice(0, 3).toUpperCase().replace(/\s/g, '')}-${year}${mon}`
 
-      // Create invoice doc
-      const invRef = await addDoc(collection(db, 'accounts', accountId, 'partnerInvoices'), {
-        invoiceNumber: invNumber,
-        partnerId: group.partnerId,
-        partnerName: group.partnerName,
-        orderIds: group.uninvoiced.map(o => o.id),
-        orderNumbers: group.uninvoiced.map(o => o.orderNumberString),
-        total: Math.round(total * 100) / 100,
-        orderCount: group.uninvoiced.length,
-        createdAt: serverTimestamp(),
-        paid: false,
-        paidAt: null,
+      // Load billing settings for this account
+      const settingsSnap = await getDoc(doc(db, 'accounts', accountId, 'profile', 'billingSettings')).catch(() => null)
+      const settings = settingsSnap?.data() ?? {}
+
+      // Atomic: claim uninvoiced orders and create invoice in one transaction.
+      // Each order is guarded by partnerInvoiceId !== null; if already claimed,
+      // the transaction retries and finds 0 eligible orders.
+      const eligibleIds = group.uninvoiced.map(o => o.id)
+
+      await runTransaction(db, async (tx) => {
+        // Re-read each order inside transaction to detect concurrent claims
+        const orderDocs = await Promise.all(
+          eligibleIds.map(id => tx.get(doc(db, 'accounts', accountId, 'orders', id)))
+        )
+        const still_eligible = orderDocs.filter(d => d.exists() && !d.data()?.partnerInvoiceId)
+        if (still_eligible.length === 0) {
+          throw new Error('NO_ELIGIBLE_ORDERS')
+        }
+        const eligible_orders = still_eligible.map(d => ({ id: d.id, ...d.data() } as BilledOrder))
+        const total = eligible_orders.reduce((s, o) => s + (o.partnerAmountOwed ?? 0), 0)
+
+        // Build immutable line snapshots
+        const lineSnapshots: InvoiceLineItem[] = eligible_orders.map(o => ({
+          orderRef: o.orderNumberString,
+          date: o.createdAt ? new Date(o.createdAt.seconds * 1000).toLocaleDateString('en-CA') : today,
+          description: o.locationName ?? 'Alterations',
+          quantity: 1,
+          unitPriceIncGST: Math.round((o.partnerAmountOwed ?? 0) * 100) / 100,
+        }))
+
+        const invRef = doc(collection(db, 'accounts', accountId, 'partnerInvoices'))
+        tx.set(invRef, {
+          invoiceNumber:   invNumber,
+          partnerId:       group.partnerId,
+          partnerName:     group.partnerName,
+          orderIds:        eligible_orders.map(o => o.id),
+          orderNumbers:    eligible_orders.map(o => o.orderNumberString),
+          lineSnapshots,   // immutable — does not change if orders are edited later
+          total:           Math.round(total * 100) / 100,
+          orderCount:      eligible_orders.length,
+          issueDate:       today,
+          dueDate,
+          createdAt:       serverTimestamp(),
+          paid:            false,
+          paidAt:          null,
+          // Billing contact info snapshotted at invoice creation time
+          billingSettings: settings,
+        })
+
+        // Mark each claimed order
+        for (const o of eligible_orders) {
+          tx.update(doc(db, 'accounts', accountId, 'orders', o.id), {
+            partnerInvoiceId: invRef.id,
+            invoiceNumber:    invNumber,
+          })
+        }
       })
 
-      // Mark each order with this invoice ID (dedup: cannot be invoiced twice)
-      await Promise.all(group.uninvoiced.map(o =>
-        updateDoc(doc(db, 'accounts', accountId, 'orders', o.id), {
-          partnerInvoiceId: invRef.id,
-          invoiceNumber: invNumber,
-        })
-      ))
-
       await loadData()
-    } catch (e) {
-      console.error('createInvoice error:', e)
+    } catch (e: any) {
+      if (e?.message === 'NO_ELIGIBLE_ORDERS') {
+        console.warn('createInvoice: all orders already claimed (concurrent create?)')
+      } else {
+        console.error('createInvoice error:', e)
+      }
     }
     setCreating(null)
+  }
+
+  async function handleDownloadPdf(inv: Invoice) {
+    if (!accountId) return
+    setDownloadingId(inv.id)
+    try {
+      // Load full invoice doc for immutable line snapshots
+      const invDoc = await getDoc(doc(db, 'accounts', accountId, 'partnerInvoices', inv.id))
+      const invData = invDoc.data() as any
+      const lines: InvoiceLineItem[] = invData?.lineSnapshots ?? []
+
+      // Load billing settings
+      const settingsDoc = await getDoc(doc(db, 'accounts', accountId, 'profile', 'billingSettings')).catch(() => null)
+      const settings = settingsDoc?.data() ?? {}
+
+      const bytes = await generatePartnerInvoicePdf({
+        invoiceNumber: invData.invoiceNumber,
+        issueDate:     invData.issueDate ?? inv.createdAt ? new Date((inv.createdAt as any).seconds * 1000).toLocaleDateString('en-CA') : new Date().toLocaleDateString('en-CA'),
+        dueDate:       invData.dueDate ?? '',
+        senderName:    settings.senderName ?? 'Sew Smart Alterations',
+        senderABN:     settings.abn ?? '',
+        senderAddress: settings.address,
+        senderEmail:   settings.email,
+        partnerName:   inv.partnerName,
+        partnerAddress: invData.partnerAddress,
+        items:         lines,
+        paymentInstructions: settings.paymentInstructions,
+      })
+      downloadInvoicePdf(bytes, invData.invoiceNumber)
+    } catch (e) {
+      console.error('PDF download error:', e)
+    }
+    setDownloadingId(null)
   }
 
   async function markInvoicePaid(inv: Invoice) {
@@ -244,6 +323,10 @@ export default function PartnerBillingPage() {
                                     Mark paid
                                   </button>
                                 )}
+                                <button onClick={() => handleDownloadPdf(inv)} disabled={downloadingId === inv.id}
+                                  className="text-xs text-gray-600 border border-gray-200 px-2 py-1 rounded-lg hover:bg-gray-50 flex items-center gap-1 disabled:opacity-50">
+                                  <Download size={11} />{downloadingId === inv.id ? '…' : 'PDF'}
+                                </button>
                               </div>
                             </div>
                           ))}

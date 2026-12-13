@@ -703,7 +703,7 @@ export default function POSPage() {
   // Referral state (Sew Smart only)
   const [appliedReferral, setAppliedReferral] = useState<AppliedReferral | null>(null)
   // ── Partner billing ───────────────────────────────────────────────────────
-  interface BilledToPartner { partnerId: string; partnerName: string }
+  interface BilledToPartner { partnerId: string; partnerName: string; shoppingCentre?: string }
   const [billedToPartner, setBilledToPartner] = useState<BilledToPartner | null>(null)
   const [showPartnerPicker, setShowPartnerPicker] = useState(false)
   const [partnerList, setPartnerList] = useState<BilledToPartner[]>([])
@@ -715,8 +715,15 @@ export default function POSPage() {
     if (!accountId) return
     setPartnerListLoading(true)
     try {
-      const snap = await getDocs(collection(db, 'accounts', accountId, 'retailPartners'))
-      setPartnerList(snap.docs.map(d => ({ partnerId: d.id, partnerName: (d.data() as any).name ?? d.id })))
+      const snap = await getDocs(query(
+        collection(db, 'accounts', accountId, 'retailPartners'),
+        where('monthlyBillingEnabled', '==', true)
+      ))
+      setPartnerList(snap.docs.map(d => ({
+        partnerId: d.id,
+        partnerName: (d.data() as any).name ?? d.id,
+        shoppingCentre: (d.data() as any).shoppingCentre ?? '',
+      })))
     } catch { /* ignore */ }
     setPartnerListLoading(false)
   }
@@ -1657,7 +1664,8 @@ export default function POSPage() {
                         className={`w-full text-left px-4 py-3 rounded-xl text-sm font-medium transition-colors ${
                           billedToPartner?.partnerId === p.partnerId ? 'bg-indigo-50 text-indigo-700 border border-indigo-200' : 'hover:bg-gray-50 text-gray-800'
                         }`}>
-                        {p.partnerName}
+                        <p className="font-semibold">{p.partnerName}</p>
+                        {p.shoppingCentre && <p className="text-xs text-gray-400 mt-0.5">{p.shoppingCentre}</p>}
                       </button>
                     ))
                   )}
@@ -1916,7 +1924,7 @@ export default function POSPage() {
               )}
               {billedToPartner ? (
                 <div className="flex flex-col gap-1">
-                  <p className="text-xs text-center text-indigo-600 font-medium truncate">Bill to: {billedToPartner.partnerName}</p>
+                  <p className="text-xs text-center text-indigo-600 font-medium truncate">Bill to: {billedToPartner.partnerName} · $0 due from customer</p>
                   <button
                     disabled={saving || savingPartnerOrder || !total || !pickupDate}
                     onClick={handleSaveAndBillPartner}
