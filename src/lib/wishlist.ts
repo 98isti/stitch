@@ -107,6 +107,8 @@ export function buildDraftItem(
   attributes: SupplyAttribute[],
   quantity: number,
   notes?: string,
+  // User's attribute selections when no variant exists (manual size/colour inputs)
+  selectedAttrs?: Record<string, string | number>,
 ): DraftItem {
   const relevantAttrs = attributes.filter(a => item.attributeIds.includes(a.id))
 
@@ -125,6 +127,25 @@ export function buildDraftItem(
         attributeLabels[attr.name] = String(val) + (attr.unit ? ` ${attr.unit}` : '')
       }
     }
+  } else if (selectedAttrs && Object.keys(selectedAttrs).length > 0) {
+    // No variant but user selected attributes (e.g. manual size/width for items without
+    // pre-seeded variants). Build attributeLabels from selectedAttrs so the snapshot
+    // preserves the user's selection in the draft and management review.
+    for (const attr of relevantAttrs) {
+      const val = selectedAttrs[attr.id]
+      if (val === undefined || val === '') continue
+      // For select/colour: look up the option label (if options exist)
+      if ((attr.inputType === 'select' || attr.inputType === 'colour') && attr.options.length > 0) {
+        const opt = attr.options.find(o => o.id === String(val))
+        attributeLabels[attr.name] = opt ? opt.label : String(val)
+      } else {
+        // number or manual text: use the raw value
+        attributeLabels[attr.name] = String(val) + (attr.unit ? ` ${attr.unit}` : '')
+      }
+    }
+    // Build a composite display name from attribute labels
+    const parts = Object.values(attributeLabels)
+    if (parts.length > 0) displayName = `${item.name} – ${parts.join(', ')}`
   }
 
   return {

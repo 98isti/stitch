@@ -11,7 +11,7 @@ interface Props {
   attributes: SupplyAttribute[]
   units: SupplyUnit[]
   locationId: string
-  onAdd: (item: SupplyItem, variant: SupplyVariant | null, quantity: number, notes?: string) => void
+  onAdd: (item: SupplyItem, variant: SupplyVariant | null, quantity: number, notes?: string, selectedAttrs?: Record<string, string | number>) => void
   onClose: () => void
 }
 
@@ -51,7 +51,15 @@ export default function WishListProductSheet({
   }) ?? null : null
 
   const noVariantsLoaded = hasVariants && variants.length === 0 && !loading
-  const allAttrsSelected = item.attributeIds.every(id => selectedAttrs[id] !== undefined && selectedAttrs[id] !== '')
+  // For number inputs: 0 is not a valid dimension (must be > 0); exclude '' and undefined.
+  // For select/colour/text: any non-empty string satisfies.
+  const allAttrsSelected = item.attributeIds.every(id => {
+    const val = selectedAttrs[id]
+    if (val === undefined || val === '') return false
+    const attr = relevantAttrs.find(a => a.id === id)
+    if (attr?.inputType === 'number') return typeof val === 'number' ? val > 0 : Number(val) > 0
+    return true
+  })
   const isComplete = !hasVariants || (noVariantsLoaded ? allAttrsSelected : matchedVariant !== null)
   const unit = units.find(u => u.id === (matchedVariant?.unitId ?? item.unitId)) ?? units[0]
   const allowDecimal = unit?.allowDecimal ?? false
@@ -88,7 +96,7 @@ export default function WishListProductSheet({
     }
 
     setAdding(true)
-    onAdd(item, matchedVariant, quantity, notes || undefined)
+    onAdd(item, matchedVariant, quantity, notes || undefined, selectedAttrs)
     setAdding(false)
   }
 
@@ -121,6 +129,32 @@ export default function WishListProductSheet({
                 const availableIds = availableOptionsForAttr(attr.id)
                 const config = item.attributeConfigs?.[attr.id]
                 const opts = attr.options.filter(o => o.isActive)
+
+                // For select attributes with zero active options: show a manual text input
+                // rather than a disabled empty picker. This handles items (Hooks & Eyes,
+                // Press Studs, Buttons) where sizes haven't been seeded yet.
+                const hasOpts = opts.length > 0
+
+                if ((attr.inputType === 'select' || attr.inputType === 'colour') && !hasOpts) {
+                  const isRequired = config?.isRequired ?? attr.isRequired
+                  return (
+                    <div key={attr.id} className="mb-5">
+                      <label className="text-sm font-semibold text-gray-900 mb-2 block">
+                        {attr.name} {isRequired && <span className="text-red-400">*</span>}
+                      </label>
+                      <input
+                        type="text"
+                        value={selectedAttrs[attr.id] ?? ''}
+                        onChange={e => setSelectedAttrs(prev => ({ ...prev, [attr.id]: e.target.value }))}
+                        placeholder={`Enter ${attr.name.toLowerCase()} (e.g. 10mm, Large)`}
+                        className="w-full border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-navy/20"
+                      />
+                      {isRequired && !selectedAttrs[attr.id] && (
+                        <p className="text-xs text-gray-400 mt-1">Type a {attr.name.toLowerCase()} to continue</p>
+                      )}
+                    </div>
+                  )
+                }
 
                 if (attr.inputType === 'select' || attr.inputType === 'colour') {
                   return (
@@ -162,16 +196,25 @@ export default function WishListProductSheet({
                 }
 
                 if (attr.inputType === 'number') {
+                  const isRequired = config?.isRequired ?? attr.isRequired
+                  // Avoid double-unit: attr.name may already contain the unit in parentheses
+                  // e.g. name="Width (mm)" and attr.unit="mm" → would render "Width (mm) (mm)"
+                  const nameHasUnit = attr.unit && attr.name.includes(`(${attr.unit})`)
+                  const labelSuffix = (!nameHasUnit && attr.unit) ? ` (${attr.unit})` : ''
+                  const hasValue = selectedAttrs[attr.id] !== undefined && selectedAttrs[attr.id] !== ''
                   return (
                     <div key={attr.id} className="mb-5">
                       <label className="text-sm font-semibold text-gray-900 mb-2 block">
-                        {attr.name}{attr.unit ? ` (${attr.unit})` : ''}
-                        {(config?.isRequired ?? attr.isRequired) && <span className="text-red-400"> *</span>}
+                        {attr.name}{labelSuffix}
+                        {isRequired && <span className="text-red-400"> *</span>}
                       </label>
                       <input type="number" value={selectedAttrs[attr.id] ?? ''}
                         onChange={e => setSelectedAttrs(prev => ({ ...prev, [attr.id]: e.target.value ? parseFloat(e.target.value) : '' }))}
                         placeholder={attr.unit ? `Enter ${attr.unit}` : 'Enter value'}
                         className="w-full border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-navy/20" />
+                      {isRequired && !hasValue && (
+                        <p className="text-xs text-gray-400 mt-1">Enter a value to continue</p>
+                      )}
                     </div>
                   )
                 }
