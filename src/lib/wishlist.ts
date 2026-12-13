@@ -250,23 +250,36 @@ export async function getShopRequestItems(
   locationId: string,
   limitN = 50,
 ): Promise<WishListRequestItem[]> {
-  // NOTE: do NOT add orderBy('submittedAt') here.
-  // The required composite index [locationId, submittedAt] may not be deployed
-  // in the target Firebase project. A single equality filter on locationId uses
-  // the auto-index and never throws 'The query requires an index'.
-  // Sort client-side so callers still see descending-submittedAt order.
+  // Index situation:
+  //   The ideal query is where(locationId) + orderBy(submittedAt DESC) + limit(N).
+  //   The required composite index [locationId ASC, submittedAt DESC] is defined in
+  //   firestore.indexes.json but is NOT deployed to the shared Firebase project.
+  //   Adding orderBy without that index throws 'failed-precondition' at runtime.
+  //
+  // Safe approach (no Firestore index required):
+  //   Single equality filter on locationId — uses the auto-index, never throws.
+  //   NO server-side limit: applying limit() before orderBy returns arbitrary docs,
+  //   so a new request submitted when >limitN docs exist may not be in the result.
+  //   Instead: load ALL docs for the shop, sort client-side, then slice limitN.
+  //   For a staff-side shop history (realistic: tens to low hundreds of items)
+  //   this is bounded and correct.
+  //
+  //   Legacy missing timestamp: items without submittedAt sort to seconds=0 (oldest).
+  //   Shop isolation: locationId equality filter + accountId in Firestore path ensures
+  //   no cross-shop or cross-tenant reads.
   const snap = await getDocs(query(
     collection(db, `accounts/${accountId}/supplyRequestItems`),
     where('locationId', '==', locationId),
-    limit(limitN),
+    // No limit() here — see note above. limitN applied after sort.
   ))
   return snap.docs
     .map(d => ({ id: d.id, ...d.data() } as WishListRequestItem))
     .sort((a, b) => {
       const ta = (a.submittedAt as any)?.seconds ?? 0
       const tb = (b.submittedAt as any)?.seconds ?? 0
-      return tb - ta  // descending
+      return tb - ta  // newest first
     })
+    .slice(0, limitN)  // take newest limitN after sort
 }
 
 export async function getRecentRequestItems(
@@ -276,10 +289,11 @@ export async function getRecentRequestItems(
 ): Promise<WishListRequestItem[]> {
   // Same index-avoidance strategy as getShopRequestItems:
   // Single equality filter only — isCustom filtered client-side.
+  // Same no-server-limit approach as getShopRequestItems — see that function's note.
+  // isCustom filter applied client-side. limitN applied after sort.
   const snap = await getDocs(query(
     collection(db, `accounts/${accountId}/supplyRequestItems`),
     where('locationId', '==', locationId),
-    limit(limitN),
   ))
   return snap.docs
     .map(d => ({ id: d.id, ...d.data() } as WishListRequestItem))
@@ -289,6 +303,7 @@ export async function getRecentRequestItems(
       const tb = (b.submittedAt as any)?.seconds ?? 0
       return tb - ta
     })
+    .slice(0, limitN)
 }
 
 // Check for outstanding (requested) items for the same product at this shop
