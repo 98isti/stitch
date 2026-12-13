@@ -96,31 +96,51 @@ export default function WishListPage() {
     }).finally(() => setLoading(false))
   }, [accountId])
 
-  // Draft isolation: stable key = accountId + '/' + locId.
-  // draftReady: false until the correct shop's draft is loaded. Guards updateDraft.
-  const [draftLocKey, setDraftLocKey] = useState<string | null>(null)
+  // Draft identity = accountId + '/' + locId.
+  // Separates same locId across different accounts; guards cross-account carryover.
+  //
+  // loadedIdentity: the full identity whose draft is currently in memory.
+  //   - null: no draft loaded yet.
+  //   - set: last shop whose localStorage was read.
+  //
+  // draftReady: true only when loadedIdentity === currentIdentity.
+  //   - Paused (false) when location is transiently null; resumes when location returns.
+  //   - Paused does NOT wipe in-memory draft (preserves items during staggered hydration).
+  //   - Saves resume automatically when location restores to the same shop.
+  const [loadedIdentity, setLoadedIdentity] = useState<string | null>(null)
   const [draftReady, setDraftReady] = useState(false)
 
+  const currentIdentity = (accountId && activeLoc?.id)
+    ? `${accountId}/${activeLoc.id}`
+    : null
+
   useEffect(() => {
-    if (!accountId || !activeLoc?.id) {
-      // Location not yet known: hold in loading state, never use '' as key
+    if (!currentIdentity) {
+      // Location transiently null — pause saves but keep in-memory draft and loadedIdentity.
+      // When location returns to the same shop, currentIdentity will match loadedIdentity
+      // and draftReady will resume without a reload.
       setDraftReady(false)
       return
     }
-    const key = activeLoc.id
-    if (draftLocKey === key) return  // already loaded for this shop, nothing to do
 
-    // Shop changed (or first load): clear any in-flight review, load correct draft
-    setDraftLocKey(key)
+    if (currentIdentity === loadedIdentity) {
+      // Same shop/account restored (e.g. A → null → A): resume saves without reload.
+      if (!draftReady) setDraftReady(true)
+      return
+    }
+
+    // New identity: different shop or first load.
+    // Close review, clear in-memory draft, then synchronously load from localStorage.
     setDraftReady(false)
-    setReviewOpen(false)       // close review to avoid showing wrong shop's items
-    setDraft([])               // clear in-memory draft (prevents carrying old shop items)
-    // Load after a microtask so state clears before setting new draft
-    setTimeout(() => {
-      setDraft(loadDraft(accountId, key))
-      setDraftReady(true)
-    }, 0)
-  }, [accountId, activeLoc?.id])
+    setReviewOpen(false)
+    setDraft([])
+
+    const [acc, loc] = currentIdentity.split('/')
+    const loaded = loadDraft(acc, loc)   // synchronous localStorage read
+    setDraft(loaded)
+    setLoadedIdentity(currentIdentity)
+    setDraftReady(true)
+  }, [currentIdentity])
 
   // Load requests & recent when tab changes
   useEffect(() => {
@@ -144,13 +164,16 @@ export default function WishListPage() {
       .finally(() => setRequestsLoading(false))
   }, [view, accountId, activeLoc?.id])
 
-  // Persist draft on change — only save when draftReady (locId known, correct shop loaded)
+  // Persist draft on change.
+  // Only saves when draftReady (identity matches loadedIdentity).
+  // currentIdentity and draftReady are captured in the closure; stable account+loc key.
   const updateDraft = useCallback((items: DraftItem[]) => {
     setDraft(items)
-    if (accountId && activeLoc?.id && draftReady) {
-      saveDraft(accountId, activeLoc.id, items)
+    if (draftReady && currentIdentity) {
+      const [acc, loc] = currentIdentity.split('/')
+      saveDraft(acc, loc, items)
     }
-  }, [accountId, activeLoc?.id, draftReady])
+  }, [currentIdentity, draftReady])
 
   // Items for current browse context
   const visibleItems = items.filter(i => {
@@ -203,7 +226,8 @@ export default function WishListPage() {
         employeeName: staff?.name ?? 'Manager',
         items: draft,
       })
-      if (activeLoc?.id) clearDraft(accountId, activeLoc.id)
+      // Clear only the identity that was submitted; don't affect other shops/accounts
+        if (currentIdentity) { const [acc,loc]=currentIdentity.split('/'); clearDraft(acc, loc) }
       setDraft([])
       setSubmitted(true)
       // Notify management of new wish list submission
