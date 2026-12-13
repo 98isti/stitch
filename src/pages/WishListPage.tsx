@@ -31,7 +31,8 @@ import {
   CheckCircle, RotateCcw, Plus, Zap, Clock, ArrowLeft,
 } from 'lucide-react'
 
-type Tab = 'browse' | 'list' | 'requests'
+type View = 'catalogue' | 'requests'
+const REVIEW_VIEW_THRESHOLD = 1  // show review button when draft has >= this many items
 
 export default function WishListPage() {
   const navigate = useNavigate()
@@ -41,7 +42,8 @@ export default function WishListPage() {
   // the local getActiveLocation() parsed it as JSON which threw on a bare ID string.
   const { activeLocation: activeLoc } = useLocations(accountId)
 
-  const [tab, setTab] = useState<Tab>('browse')
+  const [view, setView] = useState<View>('catalogue')
+  const [reviewOpen, setReviewOpen] = useState(false)
   // Catalogue data
   const [categories, setCategories] = useState<SupplyCategory[]>([])
   const [subcategories, setSubcategories] = useState<SupplySubcategory[]>([])
@@ -94,16 +96,27 @@ export default function WishListPage() {
     }).finally(() => setLoading(false))
   }, [accountId])
 
-  // Load draft from localStorage (use '' as key when no location)
+  // Draft load — stable key: accountId + '/' + locId.
+  // Guard: only load when BOTH accountId AND activeLoc.id are known.
+  // Previously fired on [accountId] only, so activeLoc was often null, loading/saving
+  // under key accountId+'' which would overwrite the real draft when location hydrated.
+  // Also guard against shop-switch: if view is in review mode, don't reload draft mid-flow.
+  const [draftLocKey, setDraftLocKey] = useState<string | null>(null)
   useEffect(() => {
-    if (accountId) {
-      setDraft(loadDraft(accountId, activeLoc?.id ?? ''))
+    if (!accountId || !activeLoc?.id) return
+    const key = activeLoc.id
+    // Only load if we haven't loaded for this shop yet, or if the shop changed
+    if (draftLocKey === key) return
+    setDraftLocKey(key)
+    // Don't overwrite an in-progress draft if we're mid-review; just update the key
+    if (!reviewOpen) {
+      setDraft(loadDraft(accountId, key))
     }
-  }, [accountId])
+  }, [accountId, activeLoc?.id])
 
   // Load requests & recent when tab changes
   useEffect(() => {
-    if (tab !== 'requests' || !accountId || !activeLoc?.id) return
+    if (view !== 'requests' || !accountId || !activeLoc?.id) return
     setRequestsLoading(true)
     setRequestsError(null)
     Promise.all([
@@ -121,12 +134,15 @@ export default function WishListPage() {
         )
       })
       .finally(() => setRequestsLoading(false))
-  }, [tab, accountId, activeLoc?.id])
+  }, [view, accountId, activeLoc?.id])
 
-  // Persist draft on change
+  // Persist draft on change — only save when locId is known (guards empty key)
   const updateDraft = useCallback((items: DraftItem[]) => {
     setDraft(items)
-    if (accountId) saveDraft(accountId, activeLoc?.id ?? '', items)
+    if (accountId && activeLoc?.id) {
+      saveDraft(accountId, activeLoc.id, items)
+    }
+    // If locId is not yet known, hold in memory only; will be persisted when location hydrates
   }, [accountId, activeLoc?.id])
 
   // Items for current browse context
@@ -145,14 +161,14 @@ export default function WishListPage() {
     const draftItem = buildDraftItem(item, variant, unit, attributes, quantity, notes)
     updateDraft([...draft, draftItem])
     setSelectedItem(null)
-    setTab('list')
+    setReviewOpen(true)
   }
 
   async function addCustomToDraft(name: string, quantity: number, notes?: string, photoDataUrl?: string) {
     const draftItem = buildCustomDraftItem(name, quantity, notes, photoDataUrl)
     updateDraft([...draft, draftItem])
     setShowCustom(false)
-    setTab('list')
+    setReviewOpen(true)
   }
 
   // Optionally pass the location explicitly (from location picker) to avoid
@@ -179,7 +195,7 @@ export default function WishListPage() {
         employeeName: staff?.name ?? 'Manager',
         items: draft,
       })
-      clearDraft(accountId, activeLoc?.id ?? '')
+      if (activeLoc?.id) clearDraft(accountId, activeLoc.id)
       setDraft([])
       setSubmitted(true)
       // Notify management of new wish list submission
@@ -208,7 +224,7 @@ export default function WishListPage() {
         </div>
         <h2 className="text-xl font-bold text-gray-900 mb-2">Request Submitted!</h2>
         <p className="text-sm text-gray-500 mb-8">Your wish list has been sent to management.</p>
-        <button onClick={() => { setSubmitted(false); setTab('browse') }}
+        <button onClick={() => { setSubmitted(false); setReviewOpen(false); setView('requests') }}
           className="bg-navy text-white px-8 py-3 rounded-xl font-semibold text-sm">
           Done
         </button>
@@ -232,19 +248,21 @@ export default function WishListPage() {
             <div className="bg-navy text-white text-xs font-bold px-2.5 py-1 rounded-full">{draft.length}</div>
           )}
         </div>
-        {/* Tabs */}
-        <div className="flex">
-          {(['browse', 'list', 'requests'] as Tab[]).map(t => (
-            <button key={t} onClick={() => setTab(t)}
-              className={`flex-1 py-3 text-sm font-semibold capitalize border-b-2 transition-colors ${tab === t ? 'border-navy text-navy' : 'border-transparent text-gray-400'}`}>
-              {t === 'list' ? `My List${draft.length ? ` (${draft.length})` : ''}` : t === 'requests' ? 'Shop' : 'Browse'}
-            </button>
-          ))}
-        </div>
       </div>
 
       {/* ─── BROWSE TAB ─── */}
-      {tab === 'browse' && (
+      {view === 'catalogue' && !reviewOpen && draft.length >= REVIEW_VIEW_THRESHOLD && (
+        <div className="fixed bottom-16 inset-x-0 px-5 z-30 pointer-events-none">
+          <button
+            onClick={() => setReviewOpen(true)}
+            className="w-full pointer-events-auto bg-navy text-white py-4 rounded-2xl font-bold text-base shadow-xl shadow-navy/30 flex items-center justify-center gap-2">
+            <ClipboardList size={18} />
+            Review request ({draft.length} item{draft.length !== 1 ? 's' : ''})
+          </button>
+        </div>
+      )}
+
+      {view === 'catalogue' && !reviewOpen && (
         <div className="flex-1 overflow-y-auto">
           {/* Search */}
           <div className="px-5 pt-4">
@@ -340,13 +358,22 @@ export default function WishListPage() {
       )}
 
       {/* ─── MY LIST TAB ─── */}
-      {tab === 'list' && (
+      {view === 'catalogue' && reviewOpen && (
         <div className="flex-1 overflow-y-auto px-5 py-5">
-          {draft.length === 0 ? (
+          {/* Review panel header */}
+          <div className="px-5 pt-4 pb-3 flex items-center gap-3 border-b border-gray-100 flex-shrink-0">
+            <button onClick={() => setReviewOpen(false)} className="p-1.5 -ml-1 text-gray-500 hover:bg-gray-100 rounded-lg">
+              <ArrowLeft size={18} />
+            </button>
+            <h2 className="font-bold text-gray-900 flex-1">Review request</h2>
+            {draft.length > 0 && <span className="text-xs bg-navy text-white font-bold px-2.5 py-1 rounded-full">{draft.length}</span>}
+          </div>
+
+        {draft.length === 0 ? (
             <div className="text-center py-16">
               <ClipboardList size={40} className="mx-auto mb-3 text-gray-200" />
               <p className="text-sm text-gray-400 mb-4">Your wish list is empty.</p>
-              <button onClick={() => setTab('browse')} className="bg-navy text-white px-6 py-2.5 rounded-xl text-sm font-semibold">Browse supplies</button>
+              <button onClick={() => setReviewOpen(false)} className="bg-navy text-white px-6 py-2.5 rounded-xl text-sm font-semibold">Browse catalogue</button>
             </div>
           ) : (
             <>
@@ -425,8 +452,8 @@ export default function WishListPage() {
         </div>
       )}
 
-      {/* ─── SHOP REQUESTS TAB ─── */}
-      {tab === 'requests' && (
+      {/* ─── PAST REQUESTS VIEW ─── */}
+      {view === 'requests' && (
         <div className="flex-1 overflow-y-auto px-5 py-5">
           {requestsLoading ? (
             <p className="text-sm text-gray-400 text-center py-16">Loading…</p>
