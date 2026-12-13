@@ -135,7 +135,25 @@ export default function ShopRequestsPage() {
   })
 
   // Locations for filter / by-shop view
-  const locations = Array.from(new Map(items.map(i => [i.locationId, (i as any).locationName ?? i.locationId])).entries())
+  // Build a canonical locationId → locationName map.
+  // Map constructor with duplicate keys keeps the LAST value. If later items have
+  // a blank/missing locationName, they overwrite the good name from an earlier item.
+  // Fix: for each locationId, prefer the first non-empty non-ID value encountered.
+  const locationNameMap: Map<string, string> = new Map()
+  for (const item of items) {
+    const id = item.locationId
+    const rawName = (item as any).locationName
+    const isUsableName = typeof rawName === 'string' && rawName.trim() !== '' && rawName !== id
+    if (!locationNameMap.has(id)) {
+      // First time we see this location: take the name if usable, else temporarily use the ID
+      locationNameMap.set(id, isUsableName ? rawName.trim() : id)
+    } else if (isUsableName && locationNameMap.get(id) === id) {
+      // We previously only had the raw ID as placeholder; upgrade to the real name
+      locationNameMap.set(id, rawName.trim())
+    }
+    // If we already have a good name, never overwrite it with an absent/blank/ID value
+  }
+  const locations = Array.from(locationNameMap.entries())
 
   // By-shop grouping
   const byShop = locations.map(([id, name]) => ({

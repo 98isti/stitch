@@ -296,6 +296,28 @@ export default function WishListPage() {
             <div className="bg-navy text-white text-xs font-bold px-2.5 py-1 rounded-full">{draft.length}</div>
           )}
         </div>
+
+        {/* Two-view tabs — always visible so staff can reach Past Requests from catalogue */}
+        {!reviewOpen && (
+          <div className="flex border-b border-gray-100 -mx-5 px-5">
+            <button
+              onClick={() => { setView('catalogue'); setReviewOpen(false) }}
+              className={`flex-1 py-2.5 text-xs font-semibold transition-colors border-b-2 ${
+                view === 'catalogue' ? 'border-navy text-navy' : 'border-transparent text-gray-400'
+              }`}
+            >
+              Request Supplies
+            </button>
+            <button
+              onClick={() => setView('requests')}
+              className={`flex-1 py-2.5 text-xs font-semibold transition-colors border-b-2 ${
+                view === 'requests' ? 'border-navy text-navy' : 'border-transparent text-gray-400'
+              }`}
+            >
+              Past Requests
+            </button>
+          </div>
+        )}
       </div>
 
       {/* ─── BROWSE TAB ─── */}
