@@ -57,6 +57,32 @@ interface Invoice {
   paidAt: { seconds: number } | null
 }
 
+// ── Shared billing eligibility helpers ───────────────────────────────────────
+// Convert a Firestore timestamp (seconds since epoch) to 'YYYY-MM' in Sydney time.
+// Uses Intl.DateTimeFormat so DST is handled correctly by the JS engine:
+//   - AEDT (UTC+11) Nov–Apr, AEST (UTC+10) May–Oct
+function orderSydneyMonth(seconds: number): string {
+  const d = new Intl.DateTimeFormat('en-AU', {
+    timeZone: 'Australia/Sydney',
+    year: 'numeric',
+    month: '2-digit',
+  }).formatToParts(new Date(seconds * 1000))
+  const y = d.find(p => p.type === 'year')?.value ?? ''
+  const m = d.find(p => p.type === 'month')?.value ?? ''
+  return `${y}-${m}`
+}
+
+/** True when an order falls in the given 'YYYY-MM' billing month (Sydney time).
+ *  Undated orders (no createdAt) are always excluded. */
+function isOrderEligibleForMonth(
+  order: { createdAt?: { seconds: number } | null; partnerInvoiceId?: string | null },
+  billingMonth: string,
+): boolean {
+  if (!order.createdAt?.seconds) return false          // undated: exclude
+  if (order.partnerInvoiceId)    return false          // already invoiced: exclude
+  return orderSydneyMonth(order.createdAt.seconds) === billingMonth
+}
+
 function fmtDate(ts: { seconds: number } | null): string {
   if (!ts) return '—'
   return new Date(ts.seconds * 1000).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -110,8 +136,13 @@ export default function PartnerBillingPage() {
           })
         }
         const g = map.get(o.billedToPartnerId)!
-        if (!o.partnerInvoiceId) g.uninvoiced.push(o)
-        else g.invoiced.push(o)
+        if (o.partnerInvoiceId) {
+          g.invoiced.push(o)
+        } else if (isOrderEligibleForMonth(o, selectedMonth)) {
+          // Shared eligibility function: DST-aware Sydney month + not already invoiced
+          g.uninvoiced.push(o)
+        }
+        // Wrong-month or undated uninvoiced orders excluded from this month's list
       }
       setGroups(Array.from(map.values()).sort((a, b) => a.partnerName.localeCompare(b.partnerName)))
 
@@ -154,7 +185,16 @@ export default function PartnerBillingPage() {
         const orderDocs = await Promise.all(
           eligibleIds.map(id => tx.get(doc(db, 'accounts', accountId, 'orders', id)))
         )
-        const still_eligible = orderDocs.filter(d => d.exists() && !d.data()?.partnerInvoiceId)
+        // Re-check inside transaction: existence, not already invoiced, AND correct month.
+        // This prevents December jobs from being claimed in a November invoice
+        // even if the UI list was stale (eligibleIds built at load time).
+        const still_eligible = orderDocs.filter(d => {
+          if (!d.exists()) return false
+          const data = d.data()!
+          if (data.partnerInvoiceId) return false    // already claimed (concurrent create)
+          if (!data.createdAt?.seconds) return false // undated: exclude from invoicing
+          return orderSydneyMonth(data.createdAt.seconds) === selectedMonth  // must be in billing month
+        })
         if (still_eligible.length === 0) {
           throw new Error('NO_ELIGIBLE_ORDERS')
         }
