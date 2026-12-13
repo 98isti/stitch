@@ -58,6 +58,7 @@ import WishListPage from './pages/WishListPage'
 import ShopRequestsPage from './pages/ShopRequestsPage'
 import RetailPartnersPage from './pages/RetailPartnersPage'
 import RetailPartnerDetailPage from './pages/RetailPartnerDetailPage'
+import PartnerBillingPage from './pages/PartnerBillingPage'
 
 function AppRoutes() {
   const { user, loading, onboarded } = useAuth()
@@ -113,6 +114,7 @@ function AppRoutes() {
         <Route path="/mgmt-labour" element={<ManagementLabourPage />} />
         <Route path="/mgmt-more" element={<ManagementMorePage />} />
         <Route path="/mgmt-pickup-calendar" element={<PickupCalendarPage />} />
+        <Route path="/mgmt-partner-billing" element={<PartnerBillingPage />} />
         <Route path="/mgmt-team-performance" element={<TeamPerformancePage />} />
         <Route path="/mgmt-roster" element={<RosterPage />} />
         <Route path="/mgmt-leave" element={<ManagementLeavePage />} />

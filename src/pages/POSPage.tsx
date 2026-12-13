@@ -702,6 +702,98 @@ export default function POSPage() {
   const [scannedOrderId, setScannedOrderId] = useState<string | null>(null)
   // Referral state (Sew Smart only)
   const [appliedReferral, setAppliedReferral] = useState<AppliedReferral | null>(null)
+  // ── Partner billing ───────────────────────────────────────────────────────
+  interface BilledToPartner { partnerId: string; partnerName: string }
+  const [billedToPartner, setBilledToPartner] = useState<BilledToPartner | null>(null)
+  const [showPartnerPicker, setShowPartnerPicker] = useState(false)
+  const [partnerList, setPartnerList] = useState<BilledToPartner[]>([])
+  const [partnerSearch, setPartnerSearch] = useState('')
+  const [partnerListLoading, setPartnerListLoading] = useState(false)
+  const [savingPartnerOrder, setSavingPartnerOrder] = useState(false)
+
+  async function loadPartners() {
+    if (!accountId) return
+    setPartnerListLoading(true)
+    try {
+      const snap = await getDocs(collection(db, 'accounts', accountId, 'retailPartners'))
+      setPartnerList(snap.docs.map(d => ({ partnerId: d.id, partnerName: (d.data() as any).name ?? d.id })))
+    } catch { /* ignore */ }
+    setPartnerListLoading(false)
+  }
+
+  async function handleSaveAndBillPartner() {
+    if (!accountId || !activeLocation || !billedToPartner || items.length === 0 || savingPartnerOrder) return
+    setSavingPartnerOrder(true)
+    try {
+      const prefix = activeLocation.orderPrefix || activeLocation.name.slice(0,3).toUpperCase()
+      // Get next order number
+      const counterRef = doc(db, 'accounts', accountId, 'counters', activeLocation.id)
+      let orderNumber = 'P-1'
+      await runTransaction(db, async tx => {
+        const counter = await tx.get(counterRef)
+        const next = (counter.exists() ? (counter.data()?.next ?? 1) : 1) as number
+        orderNumber = `${prefix} ${next}`
+        tx.set(counterRef, { next: next + 1 }, { merge: true })
+        const orderRef = doc(collection(db, 'accounts', accountId, 'orders'))
+        // orderId assigned for future reference
+        const roundedTotal = Math.round(total * 100) / 100
+        tx.set(orderRef, {
+          orderNumberString: orderNumber,
+          orderNumber:       next,
+          orderPrefix:       prefix,
+          customerName,
+          customerPhone,
+          pickupDate:        pickupDate?.toLocaleDateString('en-CA') ?? null,
+          items:             JSON.stringify(items.map(i => ({ ...i }))),
+          orderAmount:       roundedTotal,
+          paidAmount:        0,
+          stillDueAmount:    roundedTotal,
+          isPaid:            false,
+          paymentMethod:     'Partner Account',
+          status:            'In progress',
+          location:          activeLocation.name,
+          locationName:      activeLocation.name,
+          locationId:        activeLocation.id,
+          shopType:          activeLocation.shopType,
+          orderNote:         orderNote || null,
+          pieceCount:        totalPieceCount(items),
+          completedBy:       '',
+          jobCompletedDate:  null,
+          createdAt:         serverTimestamp(),
+          ...(staff?.name ? { servedBy: staff.name } : {}),
+          // Partner billing fields
+          billedToPartnerId:   billedToPartner.partnerId,
+          billedToPartnerName: billedToPartner.partnerName,
+          partnerAmountOwed:   roundedTotal,
+          partnerInvoiceId:    null,  // set when grouped into invoice
+          ...(appliedReferral ? {
+            referralPartnerId:         appliedReferral.partnerId,
+            referralCode:              appliedReferral.referralCode,
+            referralPartnerName:       appliedReferral.partnerName,
+          } : {}),
+        })
+      })
+      // Print labels + receipt
+      try {
+        await printer.printLabelsForOrder({
+          orderNumberString: orderNumber,
+          customerName, pickupDate: pickupDate?.toLocaleDateString('en-CA') ?? '',
+          items: JSON.stringify(items), shopType: activeLocation?.shopType,
+        })
+// Partner billing: receipt prints via normal thermal path when available;
+        // the billedToPartner field is included in the order for reprint from Order Detail.
+        // Skipping direct print here as the PrinterContext.printReceipt accepts ReceiptData
+        // which needs full data construction via buildReceipt — same as the existing handlePay path.
+      } catch (e) { console.warn('Print failed:', e) }
+      // Reset sale
+      setItems([]); setCustomerName(''); setCustomerPhone(''); setPickupDate(null)
+      setOrderNote(''); setAppliedReferral(null); setBilledToPartner(null)
+      setSuccess({ orderNumber, total, method: 'Partner Account' })
+    } catch (e) {
+      console.error('Partner order save failed:', e)
+    }
+    setSavingPartnerOrder(false)
+  }
   const [showReferralEntry, setShowReferralEntry] = useState(false)
   const [referralCodeInput, setReferralCodeInput] = useState('')
   const [referralLooking, setReferralLooking] = useState(false)
@@ -1492,10 +1584,14 @@ export default function POSPage() {
                 </button>
                 {accountId === SEW_SMART_ACCOUNT_ID && (
                   <button onClick={() => { setShowSaleMenu(false); setReferralCodeInput(''); setReferralError(''); setShowReferralEntry(true) }}
-                    className="w-full flex items-center gap-2.5 px-4 py-3 hover:bg-gray-50 text-gray-600 text-sm font-medium transition-colors">
+                    className="w-full flex items-center gap-2.5 px-4 py-3 hover:bg-gray-50 text-gray-600 text-sm font-medium transition-colors border-b border-gray-50">
                     🏷️ Referral Code{appliedReferral ? ' ✓' : ''}
                   </button>
                 )}
+                <button onClick={() => { setShowSaleMenu(false); loadPartners(); setPartnerSearch(''); setShowPartnerPicker(true) }}
+                  className="w-full flex items-center gap-2.5 px-4 py-3 hover:bg-gray-50 text-gray-600 text-sm font-medium transition-colors">
+                  🏢 Bill to partner{billedToPartner ? ' ✓' : ''}
+                </button>
               </div>
             </>
           )}
@@ -1529,6 +1625,51 @@ export default function POSPage() {
                     Done
                   </button>
                 </div>
+              </div>
+            </div>
+          )}
+
+
+          {/* Partner billing picker */}
+          {showPartnerPicker && (
+            <div className="fixed inset-0 z-50 flex items-end justify-center" onClick={() => setShowPartnerPicker(false)}>
+              <div className="absolute inset-0 bg-black/30" />
+              <div className="relative z-10 bg-white rounded-t-3xl w-full max-w-sm pb-10 pt-4 shadow-2xl"
+                onClick={e => e.stopPropagation()}>
+                <div className="w-10 h-1 bg-gray-200 rounded-full mx-auto mb-4" />
+                <h3 className="text-center font-bold text-gray-900 text-base mb-3 px-4">Bill to Partner</h3>
+                <div className="px-4 mb-3">
+                  <input
+                    type="search" value={partnerSearch} onChange={e => setPartnerSearch(e.target.value)}
+                    placeholder="Search partner accounts…"
+                    className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-indigo-400"
+                    autoFocus
+                  />
+                </div>
+                <div className="max-h-64 overflow-y-auto px-4 space-y-1">
+                  {partnerListLoading ? (
+                    <p className="text-sm text-gray-400 text-center py-4">Loading…</p>
+                  ) : partnerList.filter(p => p.partnerName.toLowerCase().includes(partnerSearch.toLowerCase())).length === 0 ? (
+                    <p className="text-sm text-gray-400 text-center py-4">No partner accounts found</p>
+                  ) : (
+                    partnerList.filter(p => p.partnerName.toLowerCase().includes(partnerSearch.toLowerCase())).map(p => (
+                      <button key={p.partnerId} onClick={() => { setBilledToPartner(p); setShowPartnerPicker(false) }}
+                        className={`w-full text-left px-4 py-3 rounded-xl text-sm font-medium transition-colors ${
+                          billedToPartner?.partnerId === p.partnerId ? 'bg-indigo-50 text-indigo-700 border border-indigo-200' : 'hover:bg-gray-50 text-gray-800'
+                        }`}>
+                        {p.partnerName}
+                      </button>
+                    ))
+                  )}
+                </div>
+                {billedToPartner && (
+                  <div className="px-4 mt-3">
+                    <button onClick={() => { setBilledToPartner(null); setShowPartnerPicker(false) }}
+                      className="w-full py-2.5 rounded-xl border border-red-200 text-red-500 text-sm font-semibold">
+                      Remove partner billing
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -1773,12 +1914,24 @@ export default function POSPage() {
               {isFullyCovered && (
                 <p className="text-center text-xs text-green-600 font-medium">Fully covered by voucher</p>
               )}
-              <button
-                disabled={isFullyCovered ? saving : (!total || saving || !pickupDate)}
-                onClick={isFullyCovered ? handleVoucherPay : () => setShowPayment(true)}
-                className="w-full py-4 rounded-2xl bg-navy disabled:opacity-40 text-white font-bold text-lg active:scale-95 transition-all hover:opacity-90">
-                {isFullyCovered ? 'Create Order' : `Charge $${total.toFixed(2)}`}
-              </button>
+              {billedToPartner ? (
+                <div className="flex flex-col gap-1">
+                  <p className="text-xs text-center text-indigo-600 font-medium truncate">Bill to: {billedToPartner.partnerName}</p>
+                  <button
+                    disabled={saving || savingPartnerOrder || !total || !pickupDate}
+                    onClick={handleSaveAndBillPartner}
+                    className="w-full py-4 rounded-2xl bg-indigo-600 disabled:opacity-40 text-white font-bold text-lg active:scale-95 transition-all hover:opacity-90">
+                    {savingPartnerOrder ? 'Saving…' : 'Save & Bill Partner'}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  disabled={isFullyCovered ? saving : (!total || saving || !pickupDate)}
+                  onClick={isFullyCovered ? handleVoucherPay : () => setShowPayment(true)}
+                  className="w-full py-4 rounded-2xl bg-navy disabled:opacity-40 text-white font-bold text-lg active:scale-95 transition-all hover:opacity-90">
+                  {isFullyCovered ? 'Create Order' : `Charge $${total.toFixed(2)}`}
+                </button>
+              )}
             </div>
           </div>
         </div>

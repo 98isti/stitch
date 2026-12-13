@@ -1,0 +1,262 @@
+/**
+ * PartnerBillingPage — Management: per-partner invoice creation.
+ *
+ * Shows all orders billed to each retail partner that have NOT yet been
+ * included in an invoice (partnerInvoiceId === null).
+ * Allows management to group them into a monthly invoice document and
+ * record payment against the invoice (not at POS).
+ *
+ * No auto-send. No POS payment collection. No data migration.
+ * Dedup: each order can only appear in one invoice (partnerInvoiceId set once).
+ */
+
+import { useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
+import {
+  collection, query, where, getDocs, addDoc, updateDoc, doc,
+  serverTimestamp,
+} from 'firebase/firestore'
+import { db } from '../lib/firebase'
+import { useAuth } from '../context/AuthContext'
+import { ChevronLeft, FileText, CheckCircle } from 'lucide-react'
+
+interface BilledOrder {
+  id: string
+  orderNumberString: string
+  locationName: string
+  createdAt: { seconds: number } | null
+  partnerAmountOwed: number
+  billedToPartnerId: string
+  billedToPartnerName: string
+  partnerInvoiceId: string | null
+  status: string
+}
+
+interface PartnerGroup {
+  partnerId: string
+  partnerName: string
+  uninvoiced: BilledOrder[]
+  invoiced: BilledOrder[]
+}
+
+interface Invoice {
+  id: string
+  invoiceNumber: string
+  partnerId: string
+  partnerName: string
+  total: number
+  orderCount: number
+  createdAt: { seconds: number } | null
+  paid: boolean
+  paidAt: { seconds: number } | null
+}
+
+function fmtDate(ts: { seconds: number } | null): string {
+  if (!ts) return '—'
+  return new Date(ts.seconds * 1000).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+export default function PartnerBillingPage() {
+  const { accountId } = useAuth()
+  const navigate = useNavigate()
+  const [groups, setGroups] = useState<PartnerGroup[]>([])
+  const [invoices, setInvoices] = useState<Invoice[]>([])
+  const [loading, setLoading] = useState(true)
+  const [creating, setCreating] = useState<string | null>(null) // partnerId being invoiced
+  const [expanded, setExpanded] = useState<string | null>(null)
+  const [_selectedPartner] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!accountId) return
+    loadData()
+  }, [accountId])
+
+  async function loadData() {
+    if (!accountId) return
+    setLoading(true)
+    try {
+      // Load all partner-billed orders
+      const ordersSnap = await getDocs(query(
+        collection(db, 'accounts', accountId, 'orders'),
+        where('billedToPartnerId', '!=', null),
+      ))
+      const orders = ordersSnap.docs.map(d => ({ id: d.id, ...d.data() } as BilledOrder))
+
+      // Group by partner
+      const map = new Map<string, PartnerGroup>()
+      for (const o of orders) {
+        if (!o.billedToPartnerId) continue
+        if (!map.has(o.billedToPartnerId)) {
+          map.set(o.billedToPartnerId, {
+            partnerId: o.billedToPartnerId,
+            partnerName: o.billedToPartnerName,
+            uninvoiced: [],
+            invoiced: [],
+          })
+        }
+        const g = map.get(o.billedToPartnerId)!
+        if (!o.partnerInvoiceId) g.uninvoiced.push(o)
+        else g.invoiced.push(o)
+      }
+      setGroups(Array.from(map.values()).sort((a, b) => a.partnerName.localeCompare(b.partnerName)))
+
+      // Load existing invoices
+      const invSnap = await getDocs(collection(db, 'accounts', accountId, 'partnerInvoices'))
+      setInvoices(invSnap.docs.map(d => ({ id: d.id, ...d.data() } as Invoice)))
+    } catch (e) {
+      console.error('PartnerBillingPage load error:', e)
+    }
+    setLoading(false)
+  }
+
+  async function createInvoice(group: PartnerGroup) {
+    if (!accountId || creating || group.uninvoiced.length === 0) return
+    setCreating(group.partnerId)
+    try {
+      const total = group.uninvoiced.reduce((s, o) => s + (o.partnerAmountOwed ?? 0), 0)
+      const invNumber = `INV-${group.partnerName.slice(0, 3).toUpperCase()}-${Date.now().toString().slice(-6)}`
+
+      // Create invoice doc
+      const invRef = await addDoc(collection(db, 'accounts', accountId, 'partnerInvoices'), {
+        invoiceNumber: invNumber,
+        partnerId: group.partnerId,
+        partnerName: group.partnerName,
+        orderIds: group.uninvoiced.map(o => o.id),
+        orderNumbers: group.uninvoiced.map(o => o.orderNumberString),
+        total: Math.round(total * 100) / 100,
+        orderCount: group.uninvoiced.length,
+        createdAt: serverTimestamp(),
+        paid: false,
+        paidAt: null,
+      })
+
+      // Mark each order with this invoice ID (dedup: cannot be invoiced twice)
+      await Promise.all(group.uninvoiced.map(o =>
+        updateDoc(doc(db, 'accounts', accountId, 'orders', o.id), {
+          partnerInvoiceId: invRef.id,
+          invoiceNumber: invNumber,
+        })
+      ))
+
+      await loadData()
+    } catch (e) {
+      console.error('createInvoice error:', e)
+    }
+    setCreating(null)
+  }
+
+  async function markInvoicePaid(inv: Invoice) {
+    if (!accountId) return
+    await updateDoc(doc(db, 'accounts', accountId, 'partnerInvoices', inv.id), {
+      paid: true,
+      paidAt: serverTimestamp(),
+    })
+    await loadData()
+  }
+
+  // partnerInvoices filtered per group below
+
+  return (
+    <div className="flex flex-col h-full bg-gray-50">
+      {/* Header */}
+      <div className="bg-white border-b border-gray-200 px-4 py-3 flex items-center gap-3 shrink-0">
+        <button onClick={() => navigate(-1)} className="p-1 text-gray-500"><ChevronLeft size={20} /></button>
+        <h1 className="flex-1 font-bold text-gray-900">Partner Billing</h1>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto">
+        {loading ? (
+          <div className="flex justify-center py-16"><div className="w-6 h-6 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" /></div>
+        ) : groups.length === 0 ? (
+          <div className="text-center py-16 text-gray-400">
+            <FileText size={40} className="mx-auto mb-3 text-gray-300" />
+            <p className="font-medium">No partner-billed orders yet</p>
+            <p className="text-sm mt-1">Use "Bill to partner" at POS to create partner orders</p>
+          </div>
+        ) : (
+          <div className="p-4 space-y-4">
+            {groups.map(group => {
+              const uninvoicedTotal = group.uninvoiced.reduce((s, o) => s + (o.partnerAmountOwed ?? 0), 0)
+              return (
+                <div key={group.partnerId} className="bg-white rounded-2xl shadow-sm border border-gray-100">
+                  {/* Partner header */}
+                  <div className="p-4 flex items-center justify-between cursor-pointer"
+                    onClick={() => setExpanded(e => e === group.partnerId ? null : group.partnerId)}>
+                    <div>
+                      <p className="font-bold text-gray-900">{group.partnerName}</p>
+                      <p className="text-xs text-gray-400 mt-0.5">
+                        {group.uninvoiced.length} uninvoiced · {group.invoiced.length} invoiced
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      {uninvoicedTotal > 0 && (
+                        <p className="text-sm font-bold text-indigo-600">${uninvoicedTotal.toFixed(2)} owed</p>
+                      )}
+                    </div>
+                  </div>
+
+                  {expanded === group.partnerId && (
+                    <div className="border-t border-gray-100">
+                      {/* Uninvoiced jobs */}
+                      {group.uninvoiced.length > 0 && (
+                        <div className="p-4">
+                          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Uninvoiced Jobs</p>
+                          {group.uninvoiced.map(o => (
+                            <div key={o.id} className="flex items-center justify-between py-2 border-b border-gray-50 last:border-0">
+                              <div>
+                                <p className="text-sm font-medium text-gray-800">{o.orderNumberString}</p>
+                                <p className="text-xs text-gray-400">{o.locationName} · {fmtDate(o.createdAt)}</p>
+                              </div>
+                              <p className="text-sm font-semibold text-gray-700">${(o.partnerAmountOwed ?? 0).toFixed(2)}</p>
+                            </div>
+                          ))}
+                          <div className="flex items-center justify-between mt-3 pt-2 border-t border-gray-200">
+                            <p className="text-sm font-bold text-gray-900">Total: ${uninvoicedTotal.toFixed(2)}</p>
+                            <button
+                              onClick={() => createInvoice(group)}
+                              disabled={creating === group.partnerId}
+                              className="bg-indigo-600 text-white text-xs font-bold px-4 py-2 rounded-xl disabled:opacity-50">
+                              {creating === group.partnerId ? 'Creating…' : 'Create Invoice'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Partner's invoices */}
+                      {invoices.filter(i => i.partnerId === group.partnerId).length > 0 && (
+                        <div className="p-4 border-t border-gray-100">
+                          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Invoices</p>
+                          {invoices.filter(i => i.partnerId === group.partnerId).map(inv => (
+                            <div key={inv.id} className="flex items-center justify-between py-2.5 border-b border-gray-50 last:border-0">
+                              <div>
+                                <p className="text-sm font-medium text-gray-800">{inv.invoiceNumber}</p>
+                                <p className="text-xs text-gray-400">{inv.orderCount} orders · {fmtDate(inv.createdAt)}</p>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <p className="text-sm font-semibold">${inv.total.toFixed(2)}</p>
+                                {inv.paid ? (
+                                  <span className="flex items-center gap-1 text-xs text-green-600 font-semibold">
+                                    <CheckCircle size={12} /> Paid
+                                  </span>
+                                ) : (
+                                  <button onClick={() => markInvoicePaid(inv)}
+                                    className="text-xs text-indigo-600 font-semibold border border-indigo-200 px-2.5 py-1 rounded-lg hover:bg-indigo-50">
+                                    Mark paid
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

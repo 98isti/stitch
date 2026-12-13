@@ -53,6 +53,10 @@ interface OrderDoc {
   discountApplied?: number
   locationId?: string
   pieceCount?: number
+  billedToPartnerId?: string
+  billedToPartnerName?: string
+  partnerAmountOwed?: number
+  partnerInvoiceId?: string | null
   garmentStatuses?: Record<string, string>
   shopType?: string
   conveyorSlotNumber?: string          // legacy single slot
@@ -1062,7 +1066,7 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
                 <Tag size={15} className="inline mr-1.5 -mt-0.5" />Print Labels
               </button>
               <button
-                onClick={!order.isPaid ? () => setShowPaymentPrompt(true) : undefined}
+                onClick={!order.isPaid && !order.billedToPartnerId ? () => setShowPaymentPrompt(true) : undefined}
                 disabled={saving}
                 className={`py-3 rounded-2xl text-white text-sm font-bold transition-colors ${
                   order.refundAmount && order.refundAmount >= order.paidAmount ? 'bg-orange-400' :
@@ -1073,7 +1077,7 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
                   ? '↩ Fully Refunded'
                   : order.refundAmount && order.refundAmount > 0
                   ? `↩ Partial Refund $${order.refundAmount.toFixed(2)}`
-                  : order.isPaid ? '✓ Paid' : `Due $${order.stillDueAmount.toFixed(2)}`}
+                  : order.billedToPartnerId ? `Billed to ${order.billedToPartnerName ?? 'partner'}` : order.isPaid ? '✓ Paid' : `Due $${order.stillDueAmount.toFixed(2)}`}
               </button>
               <button
                 onClick={async () => {
