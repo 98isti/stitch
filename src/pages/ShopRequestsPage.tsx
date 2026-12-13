@@ -71,6 +71,14 @@ export default function ShopRequestsPage() {
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [filterStatus, setFilterStatus] = useState<RequestStatus | ''>('')
+  // Clear stale filter state in SIMPLE_MODE so old sessions don't carry a hidden filter
+  // that would exclude items from the by-shop view.
+  useEffect(() => {
+    if (SIMPLE_MODE) {
+      setFilterStatus('')
+      setFilterUrgent(false)
+    }
+  }, [])
   const [filterLocation, setFilterLocation] = useState('')
   const [filterUrgent, setFilterUrgent] = useState(false)
 
@@ -210,24 +218,29 @@ export default function ShopRequestsPage() {
           </div>
         </div>
 
-        {/* Summary cards */}
-        <div className="grid grid-cols-4 gap-2 mb-4">
-          {[
-            { label: 'New', value: counts.newCount, colour: 'text-blue-600', active: filterStatus === 'requested' },
-            { label: 'Approved', value: counts.approvedCount, colour: 'text-green-600', active: filterStatus === 'approved' },
-            { label: 'On Hold', value: counts.onHoldCount, colour: 'text-orange-600', active: filterStatus === 'on_hold' },
-            { label: '⚡ Urgent', value: counts.urgentCount, colour: 'text-red-600', active: filterUrgent },
-          ].map(s => (
-            <button key={s.label} onClick={() => {
-              if (s.label === '⚡ Urgent') setFilterUrgent(v => !v)
-              else setFilterStatus(prev => prev === (s.label === 'New' ? 'requested' as RequestStatus : s.label === 'Approved' ? 'approved' as RequestStatus : 'on_hold' as RequestStatus) ? '' : (s.label === 'New' ? 'requested' as RequestStatus : s.label === 'Approved' ? 'approved' as RequestStatus : 'on_hold' as RequestStatus))
-            }}
-              className={`bg-white rounded-xl border p-2 text-center shadow-sm transition ${s.active ? 'border-navy ring-2 ring-navy/20' : 'border-gray-200'}`}>
-              <p className={`text-lg font-bold ${s.colour}`}>{s.value}</p>
-              <p className="text-xs text-gray-500 leading-tight">{s.label}</p>
-            </button>
-          ))}
-        </div>
+        {/* Summary cards — hidden in SIMPLE_MODE (Requested→Complete two-step flow;
+             filter tiles are legacy full-workflow UI not used in simple mode).
+             filterStatus + filterUrgent are cleared on load so no stale
+             filter carries over from a previous non-simple session. */}
+        {!SIMPLE_MODE && (
+          <div className="grid grid-cols-4 gap-2 mb-4">
+            {[
+              { label: 'New', value: counts.newCount, colour: 'text-blue-600', active: filterStatus === 'requested' },
+              { label: 'Approved', value: counts.approvedCount, colour: 'text-green-600', active: filterStatus === 'approved' },
+              { label: 'On Hold', value: counts.onHoldCount, colour: 'text-orange-600', active: filterStatus === 'on_hold' },
+              { label: '⚡ Urgent', value: counts.urgentCount, colour: 'text-red-600', active: filterUrgent },
+            ].map(s => (
+              <button key={s.label} onClick={() => {
+                if (s.label === '⚡ Urgent') setFilterUrgent(v => !v)
+                else setFilterStatus(prev => prev === (s.label === 'New' ? 'requested' as RequestStatus : s.label === 'Approved' ? 'approved' as RequestStatus : 'on_hold' as RequestStatus) ? '' : (s.label === 'New' ? 'requested' as RequestStatus : s.label === 'Approved' ? 'approved' as RequestStatus : 'on_hold' as RequestStatus))
+              }}
+                className={`bg-white rounded-xl border p-2 text-center shadow-sm transition ${s.active ? 'border-navy ring-2 ring-navy/20' : 'border-gray-200'}`}>
+                <p className={`text-lg font-bold ${s.colour}`}>{s.value}</p>
+                <p className="text-xs text-gray-500 leading-tight">{s.label}</p>
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* View tabs — hidden in SIMPLE_MODE (only By Shop shown) */}
         {!SIMPLE_MODE && (
