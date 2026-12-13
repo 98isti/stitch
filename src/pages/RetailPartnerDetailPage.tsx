@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   collection, doc, onSnapshot, query, orderBy, where,
-  writeBatch, serverTimestamp, updateDoc, getDocs
+  writeBatch, serverTimestamp, updateDoc, getDocs, addDoc
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'
 import { useAuth } from '../context/AuthContext'
@@ -10,7 +10,8 @@ import { useNavigate, useParams } from 'react-router-dom'
 import LoadError from '../components/LoadError'
 import {
   ArrowLeft, Pencil, Plus, Phone, Mail, MapPin,
-  User, FileText, X, ChevronDown, ChevronUp, Layers, Navigation, Printer
+  User, FileText, X, ChevronDown, ChevronUp, Layers, Navigation, Printer,
+  Gift, CheckCircle, Clock
 } from 'lucide-react'
 import { generateReferralPdf, downloadOrSharePdf, getFlyerFilename } from '../utils/referralFlyer'
 import type { RetailPartner, PartnerStatus } from './RetailPartnersPage'
@@ -42,6 +43,20 @@ interface StaffMember {
   name: string
   firstName: string
 }
+
+// ─── Gift Card Reward types ──────────────────────────────────────────────────
+interface GiftCardIssuance {
+  id: string
+  amount: number          // always 50
+  issuedAt: { seconds: number } | null
+  issuedBy: string
+  voucherId?: string      // the vouchers/{id} doc created for redemption
+  voucherCode?: string
+}
+
+// Reward constants
+const REWARD_THRESHOLD = 500   // $500 eligible sales earns one gift card
+const REWARD_AMOUNT    = 50    // $50 gift card
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 const STATUS_OPTIONS: PartnerStatus[] = ['Not Visited', 'Interested', 'Active', 'Not Interested']
@@ -538,6 +553,11 @@ export default function RetailPartnerDetailPage() {
   const [expandedVisits, setExpandedVisits] = useState<Set<string>>(new Set())
   const [perf, setPerf] = useState<ReferralPerf | null>(null)
   const [perfLoading, setPerfLoading] = useState(false)
+  const [issuances, setIssuances] = useState<GiftCardIssuance[]>([])
+  const [issuingGiftCard, setIssuingGiftCard] = useState(false)
+  const [giftCardError, setGiftCardError] = useState('')
+  // Active staff for the issuing-by field
+  const [activeStaffList, setActiveStaffList] = useState<StaffMember[]>([])
 
   // Redirect if wrong account
   useEffect(() => {
@@ -613,6 +633,98 @@ export default function RetailPartnerDetailPage() {
       })
     }).catch(() => setPerf(null)).finally(() => setPerfLoading(false))
   }, [accountId, partnerId])
+
+  // Load gift card issuance history (real-time)
+  useEffect(() => {
+    if (!accountId || !partnerId || accountId !== SEW_SMART_ACCOUNT_ID) return
+    const q = query(
+      collection(db, 'accounts', accountId, 'retailPartners', partnerId, 'giftCardIssuances'),
+      orderBy('issuedAt', 'desc')
+    )
+    return onSnapshot(q, snap => {
+      setIssuances(snap.docs.map(d => ({ id: d.id, ...d.data() } as GiftCardIssuance)))
+    })
+  }, [accountId, partnerId])
+
+  // Load staff list once for gift card issuance
+  useEffect(() => {
+    if (!accountId || accountId !== SEW_SMART_ACCOUNT_ID) return
+    getDocs(collection(db, 'accounts', accountId, 'staff'))
+      .then(snap => setActiveStaffList(
+        snap.docs.map(d => ({ id: d.id, ...d.data() } as StaffMember))
+          .sort((a, b) => a.name.localeCompare(b.name))
+      ))
+      .catch(() => {})
+  }, [accountId])
+
+  /**
+   * Issue one $50 gift card reward for this partner.
+   * - Creates a voucher doc in accounts/{accountId}/vouchers (reusable by POS)
+   * - Records the issuance in the partner's giftCardIssuances subcollection
+   * - Guard: only callable when outstandingRewards > 0
+   */
+  async function handleIssueGiftCard() {
+    if (!accountId || !partnerId || !partner) return
+    setIssuingGiftCard(true)
+    setGiftCardError('')
+    try {
+      // Calculate current state from latest data
+      const eligibleSales = perf ? Math.max(0, perf.totalRevenue) : 0
+      const earned  = Math.floor(eligibleSales / REWARD_THRESHOLD)
+      const issued  = issuances.length
+      const outstanding = earned - issued
+      if (outstanding <= 0) {
+        setGiftCardError('No outstanding rewards to issue.')
+        return
+      }
+
+      // Generate a unique voucher code
+      const code = `SS-${Math.random().toString(36).slice(2, 6).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`
+      const today = new Date().toLocaleDateString('en-CA')
+      // 12-month expiry
+      const expiryDate = new Date()
+      expiryDate.setFullYear(expiryDate.getFullYear() + 1)
+      const expiry = expiryDate.toLocaleDateString('en-CA')
+
+      const issuedBy = activeStaffList[0]?.name ?? 'Management'
+
+      // Create the voucher (fully redeemable at POS)
+      const voucherRef = await addDoc(
+        collection(db, 'accounts', accountId, 'vouchers'),
+        {
+          code,
+          amount: REWARD_AMOUNT,
+          balance: REWARD_AMOUNT,
+          customerName: partner.name,
+          customerPhone: partner.phone ?? '',
+          locationName: partner.locationName,
+          issueDate: today,
+          expiryDate: expiry,
+          isRedeemed: false,
+          source: 'partnerReward',
+          partnerId,
+          createdAt: serverTimestamp(),
+        }
+      )
+
+      // Record the issuance against this partner
+      await addDoc(
+        collection(db, 'accounts', accountId, 'retailPartners', partnerId, 'giftCardIssuances'),
+        {
+          amount: REWARD_AMOUNT,
+          issuedAt: serverTimestamp(),
+          issuedBy,
+          voucherId: voucherRef.id,
+          voucherCode: code,
+        }
+      )
+    } catch (e) {
+      console.error('Gift card issuance error:', e)
+      setGiftCardError('Failed to issue gift card. Please try again.')
+    } finally {
+      setIssuingGiftCard(false)
+    }
+  }
 
   function toggleVisitExpand(id: string) {
     setExpandedVisits(prev => {
@@ -787,6 +899,122 @@ export default function RetailPartnerDetailPage() {
             </div>
           )}
         </div>
+
+        {/* Gift Card Rewards */}
+        {(() => {
+          const eligibleSales = perf ? Math.max(0, perf.totalRevenue) : 0
+          const earned      = Math.floor(eligibleSales / REWARD_THRESHOLD)
+          const remainder   = eligibleSales % REWARD_THRESHOLD
+          const issued      = issuances.length
+          const outstanding = Math.max(0, earned - issued)
+          const progressPct = Math.min(100, (remainder / REWARD_THRESHOLD) * 100)
+
+          return (
+            <div className="bg-white rounded-2xl shadow-sm p-4 space-y-4">
+              <div className="flex items-center gap-2">
+                <Gift size={16} className="text-green-600" />
+                <h2 className="text-sm font-semibold text-gray-700">Gift Card Rewards</h2>
+              </div>
+
+              {perfLoading ? (
+                <div className="flex justify-center py-3">
+                  <div className="w-5 h-5 border-2 border-green-600 border-t-transparent rounded-full animate-spin" />
+                </div>
+              ) : (
+                <>
+                  {/* Stats row */}
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="bg-green-50 rounded-xl px-2 py-3 text-center">
+                      <p className="text-lg font-bold text-green-800">${eligibleSales.toFixed(0)}</p>
+                      <p className="text-xs text-green-500 leading-tight mt-0.5">Eligible sales</p>
+                    </div>
+                    <div className="bg-green-50 rounded-xl px-2 py-3 text-center">
+                      <p className="text-lg font-bold text-green-800">{earned}</p>
+                      <p className="text-xs text-green-500 leading-tight mt-0.5">Earned</p>
+                    </div>
+                    <div className="bg-gray-50 rounded-xl px-2 py-3 text-center">
+                      <p className="text-lg font-bold text-gray-700">{issued}</p>
+                      <p className="text-xs text-gray-400 leading-tight mt-0.5">Issued</p>
+                    </div>
+                  </div>
+
+                  {/* Progress bar */}
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <p className="text-xs text-gray-500">Progress to next reward</p>
+                      <p className="text-xs font-semibold text-gray-700">
+                        ${remainder.toFixed(0)} / ${REWARD_THRESHOLD}
+                      </p>
+                    </div>
+                    <div className="w-full bg-gray-100 rounded-full h-2.5">
+                      <div
+                        className="bg-green-500 h-2.5 rounded-full transition-all"
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+                    <p className="text-xs text-gray-400 mt-1">
+                      ${(REWARD_THRESHOLD - remainder).toFixed(0)} more in eligible sales earns the next $50 gift card
+                    </p>
+                  </div>
+
+                  {/* Outstanding badge */}
+                  {outstanding > 0 && (
+                    <div className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 flex items-center gap-2">
+                      <Clock size={15} className="text-amber-600 flex-shrink-0" />
+                      <p className="text-sm text-amber-800 font-medium">
+                        {outstanding} gift card{outstanding !== 1 ? 's' : ''} outstanding — ready to issue
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Issue button */}
+                  {giftCardError && (
+                    <div className="bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-sm text-red-700">{giftCardError}</div>
+                  )}
+                  <button
+                    onClick={handleIssueGiftCard}
+                    disabled={outstanding <= 0 || issuingGiftCard}
+                    className={`w-full flex items-center justify-center gap-2 rounded-xl py-3 text-sm font-semibold transition-colors ${
+                      outstanding > 0 && !issuingGiftCard
+                        ? 'bg-green-600 text-white hover:bg-green-700'
+                        : 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                    }`}
+                  >
+                    <Gift size={15} />
+                    {issuingGiftCard
+                      ? 'Issuing…'
+                      : outstanding > 0
+                        ? `Issue $${REWARD_AMOUNT} Gift Card`
+                        : 'No rewards outstanding'
+                    }
+                  </button>
+
+                  {/* Issuance history */}
+                  {issuances.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-xs font-semibold text-gray-500">Issuance History</p>
+                      {issuances.map(g => (
+                        <div key={g.id} className="flex items-center gap-3 bg-gray-50 rounded-xl px-3 py-2.5">
+                          <CheckCircle size={15} className="text-green-500 flex-shrink-0" />
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-medium text-gray-800">${g.amount} gift card issued</p>
+                            <p className="text-xs text-gray-400">
+                              {g.issuedAt ? fmtDateTime(g.issuedAt.seconds) : '—'}
+                              {g.issuedBy ? ` · by ${g.issuedBy}` : ''}
+                            </p>
+                            {g.voucherCode && (
+                              <p className="text-xs font-mono text-gray-500 mt-0.5">Code: {g.voucherCode}</p>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )
+        })()}
 
         {/* Action buttons */}
         <div className="grid grid-cols-2 gap-3">
