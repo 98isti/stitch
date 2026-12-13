@@ -10,7 +10,7 @@
  * Dedup: each order can only appear in one invoice (partnerInvoiceId set once).
  */
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   collection, query, where, getDocs, updateDoc, doc, getDoc,
@@ -91,7 +91,8 @@ function fmtDate(ts: { seconds: number } | null): string {
 export default function PartnerBillingPage() {
   const { accountId } = useAuth()
   const navigate = useNavigate()
-  const [groups, setGroups] = useState<PartnerGroup[]>([])
+  // Raw orders (all partner-billed, all months) — month filtering done reactively in useMemo
+  const [allOrders, setAllOrders] = useState<BilledOrder[]>([])
   const [invoices, setInvoices] = useState<Invoice[]>([])
   const [loading, setLoading] = useState(true)
   const [creating, setCreating] = useState<string | null>(null) // partnerId being invoiced
@@ -105,7 +106,28 @@ export default function PartnerBillingPage() {
     const sydney = new Date(now.getTime() + sydneyOffset)
     return `${sydney.getUTCFullYear()}-${String(sydney.getUTCMonth() + 1).padStart(2, '0')}`
   })
-  const [_selectedPartner] = useState<string | null>(null)
+  // Derive per-partner group for the selected month reactively — no stale cache
+  const groups = useMemo<PartnerGroup[]>(() => {
+    const map = new Map<string, PartnerGroup>()
+    for (const o of allOrders) {
+      if (!o.billedToPartnerId) continue
+      if (!map.has(o.billedToPartnerId)) {
+        map.set(o.billedToPartnerId, {
+          partnerId: o.billedToPartnerId,
+          partnerName: o.billedToPartnerName,
+          uninvoiced: [],
+          invoiced: [],
+        })
+      }
+      const g = map.get(o.billedToPartnerId)!
+      if (o.partnerInvoiceId) {
+        g.invoiced.push(o)
+      } else if (isOrderEligibleForMonth(o, selectedMonth)) {
+        g.uninvoiced.push(o)
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.partnerName.localeCompare(b.partnerName))
+  }, [allOrders, selectedMonth])
 
   useEffect(() => {
     if (!accountId) return
@@ -121,30 +143,7 @@ export default function PartnerBillingPage() {
         collection(db, 'accounts', accountId, 'orders'),
         where('billedToPartnerId', '!=', null),
       ))
-      const orders = ordersSnap.docs.map(d => ({ id: d.id, ...d.data() } as BilledOrder))
-
-      // Group by partner
-      const map = new Map<string, PartnerGroup>()
-      for (const o of orders) {
-        if (!o.billedToPartnerId) continue
-        if (!map.has(o.billedToPartnerId)) {
-          map.set(o.billedToPartnerId, {
-            partnerId: o.billedToPartnerId,
-            partnerName: o.billedToPartnerName,
-            uninvoiced: [],
-            invoiced: [],
-          })
-        }
-        const g = map.get(o.billedToPartnerId)!
-        if (o.partnerInvoiceId) {
-          g.invoiced.push(o)
-        } else if (isOrderEligibleForMonth(o, selectedMonth)) {
-          // Shared eligibility function: DST-aware Sydney month + not already invoiced
-          g.uninvoiced.push(o)
-        }
-        // Wrong-month or undated uninvoiced orders excluded from this month's list
-      }
-      setGroups(Array.from(map.values()).sort((a, b) => a.partnerName.localeCompare(b.partnerName)))
+      setAllOrders(ordersSnap.docs.map(d => ({ id: d.id, ...d.data() } as BilledOrder)))
 
       // Load existing invoices
       const invSnap = await getDocs(collection(db, 'accounts', accountId, 'partnerInvoices'))
@@ -166,10 +165,22 @@ export default function PartnerBillingPage() {
     setCreating(group.partnerId)
     try {
       const today = new Date().toLocaleDateString('en-CA')
-      const dueDate = new Date(Date.now() + 30 * 86400000).toLocaleDateString('en-CA')
-      // Load billing settings for this account
+      // Load and VALIDATE billing settings — required for a valid tax invoice
       const settingsSnap = await getDoc(doc(db, 'accounts', accountId, 'profile', 'billingSettings')).catch(() => null)
       const settings = settingsSnap?.data() ?? {}
+      const missingConfig: string[] = []
+      if (!settings.senderName) missingConfig.push('Business name (billingSettings.senderName)')
+      if (!settings.abn)        missingConfig.push('ABN (billingSettings.abn)')
+      if (missingConfig.length > 0) {
+        throw new Error('MISSING_CONFIG:' + missingConfig.join(', '))
+      }
+
+      // Look up partner's billing address from retailPartners collection
+      const partnerSnap = await getDoc(doc(db, 'accounts', accountId, 'retailPartners', group.partnerId)).catch(() => null)
+      const partnerData = partnerSnap?.data() ?? {}
+      const partnerAddress = partnerData.billingAddress || partnerData.billingContactEmail || undefined
+      const dueTermsDays = Number(settings.paymentTermsDays ?? 30)
+      const dueDate = new Date(Date.now() + dueTermsDays * 86400000).toLocaleDateString('en-CA')
 
       // Atomic: claim uninvoiced orders and create invoice in one transaction.
       // Each order is guarded by partnerInvoiceId !== null; if already claimed,
@@ -209,62 +220,95 @@ export default function PartnerBillingPage() {
         const atomicInvNumber = `SS-INV-${String(nextSeq).padStart(4, '0')}`
         tx.set(invoiceCounterRef, { next: nextSeq + 1 }, { merge: true })
 
-        // Build immutable line snapshots from the actual saved order items.
-        // Each alteration service: name, qty, unit price from the items JSON.
-        // These snapshots are written once and never updated — the PDF will always
-        // render from these saved values, not from current order data.
+        // Build immutable line snapshots with discount reconciliation.
+        // For each order: compute gross from items, compare to partnerAmountOwed.
+        // If there is a discount (gross > partnerAmountOwed), add a discount line.
+        // If there is an irreconcilable mismatch (overcharge), fail visibly.
         const lineSnapshots: InvoiceLineItem[] = []
+        const reconciliationErrors: string[] = []
+
         for (const o of eligible_orders) {
           let parsedItems: any[] = []
           try { parsedItems = o.items ? JSON.parse(o.items as any) : [] } catch { parsedItems = [] }
+          const orderDate = o.createdAt ? new Date(o.createdAt.seconds * 1000).toLocaleDateString('en-CA') : today
+          const recordedAmount = Math.round((o.partnerAmountOwed ?? 0) * 100) / 100  // in cents÷100
+
           if (parsedItems.length === 0) {
-            // Fallback: order-level line if items can't be parsed
-            lineSnapshots.push({
-              orderRef: o.orderNumberString,
-              date: o.createdAt ? new Date(o.createdAt.seconds * 1000).toLocaleDateString('en-CA') : today,
-              description: 'Alterations',
-              quantity: 1,
-              unitPriceIncGST: Math.round((o.partnerAmountOwed ?? 0) * 100) / 100,
-              lineTotalIncGST: Math.round((o.partnerAmountOwed ?? 0) * 100) / 100,
-            })
+            lineSnapshots.push({ orderRef: o.orderNumberString, date: orderDate, description: 'Alterations',
+              quantity: 1, unitPriceIncGST: recordedAmount, lineTotalIncGST: recordedAmount })
           } else {
-            // One line per service within the order
-            for (const item of parsedItems) {
-              const unitPrice = Number(item.unitPrice ?? 0)
-              const qty       = Number(item.quantity ?? 1)
-              const extras    = (item.extras ?? []).reduce((s: number, e: any) => s + Number(e.price ?? 0), 0)
-              const perItem   = unitPrice + extras
-              lineSnapshots.push({
-                orderRef: o.orderNumberString,
-                date: o.createdAt ? new Date(o.createdAt.seconds * 1000).toLocaleDateString('en-CA') : today,
+            const serviceLines = parsedItems.map((item: any) => {
+              const qty     = Number(item.quantity ?? 1)
+              const unit    = Number(item.unitPrice ?? 0)
+              const extras  = (item.extras ?? []).reduce((s: number, e: any) => s + Number(e.price ?? 0), 0)
+              const perItem = Math.round((unit + extras) * 100) / 100
+              return { orderRef: o.orderNumberString, date: orderDate,
                 description: [item.category, item.name].filter(Boolean).join(' — ') || 'Alteration',
-                quantity: qty,
-                unitPriceIncGST: Math.round(perItem * 100) / 100,
-                lineTotalIncGST: Math.round(perItem * qty * 100) / 100,  // exact: qty × perItem
-              })
+                quantity: qty, unitPriceIncGST: perItem,
+                lineTotalIncGST: Math.round(perItem * qty * 100) / 100 }
+            })
+            const grossTotal = serviceLines.reduce((s, l) => s + l.lineTotalIncGST, 0)
+            const grossRounded = Math.round(grossTotal * 100) / 100
+            const discountRounded = Math.round((grossRounded - recordedAmount) * 100) / 100
+
+            if (discountRounded < -0.01) {
+              // Recorded amount EXCEEDS gross: would overcharge — fail visibly
+              reconciliationErrors.push(
+                `Order ${o.orderNumberString}: recorded amount (\$${recordedAmount}) exceeds computed gross (\$${grossRounded}). Cannot invoice.`
+              )
+            } else {
+              serviceLines.forEach(l => lineSnapshots.push(l))
+              if (Math.abs(discountRounded) > 0.01) {
+                // Add a discount line to reconcile to partnerAmountOwed
+                lineSnapshots.push({ orderRef: o.orderNumberString, date: orderDate,
+                  description: `Discount (${o.orderNumberString})`, quantity: 1,
+                  unitPriceIncGST: -discountRounded, lineTotalIncGST: -discountRounded })
+              }
             }
           }
         }
 
+        if (reconciliationErrors.length > 0) {
+          throw new Error('RECONCILIATION_ERROR:' + reconciliationErrors.join(' | '))
+        }
+
         const invRef = doc(collection(db, 'accounts', accountId, 'partnerInvoices'))
+        const invoiceTotal = Math.round(lineSnapshots.reduce((s,l) => s + l.lineTotalIncGST, 0) * 100) / 100
+        // pdfSnapshot contains everything needed to reproduce the PDF exactly.
+        // On re-download: read ONLY pdfSnapshot — never live settings or order data.
+        const pdfSnapshot = {
+          invoiceNumber:        atomicInvNumber,
+          billingPeriod:        selectedMonth,
+          issueDate:            today,
+          dueDate,              // from settings.paymentTermsDays at time of creation
+          senderName:           settings.senderName,
+          senderABN:            settings.abn ?? '',
+          senderAddress:        settings.address ?? '',
+          senderEmail:          settings.email ?? '',
+          paymentInstructions:  settings.paymentInstructions ?? `Payment due ${dueDate}. Reference: ${atomicInvNumber}`,
+          partnerName:          group.partnerName,
+          partnerAddress,
+          lineSnapshots,
+          totalIncGST:          invoiceTotal,
+        }
+
         tx.set(invRef, {
           invoiceNumber:   atomicInvNumber,
           sequence:        nextSeq,
-          billingPeriod:   selectedMonth,  // 'YYYY-MM' — the month this invoice covers
+          billingPeriod:   selectedMonth,
           partnerId:       group.partnerId,
           partnerName:     group.partnerName,
           orderIds:        eligible_orders.map(o => o.id),
           orderNumbers:    eligible_orders.map(o => o.orderNumberString),
-          lineSnapshots,   // immutable — does not change if orders are edited later
-          total:           Math.round(lineSnapshots.reduce((s,l) => s + l.lineTotalIncGST, 0) * 100) / 100,
+          lineSnapshots,
+          total:           invoiceTotal,
           orderCount:      eligible_orders.length,
           issueDate:       today,
           dueDate,
           createdAt:       serverTimestamp(),
           paid:            false,
           paidAt:          null,
-          // Billing contact info snapshotted at invoice creation time
-          billingSettings: settings,
+          pdfSnapshot,     // immutable: generate PDF from this, never from live data
         })
 
         // Mark each claimed order
