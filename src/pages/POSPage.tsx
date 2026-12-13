@@ -780,18 +780,51 @@ export default function POSPage() {
           } : {}),
         })
       })
-      // Print labels + receipt
+      // Print labels then customer pickup slip
       try {
         await printer.printLabelsForOrder({
           orderNumberString: orderNumber,
           customerName, pickupDate: pickupDate?.toLocaleDateString('en-CA') ?? '',
           items: JSON.stringify(items), shopType: activeLocation?.shopType,
         })
-// Partner billing: receipt prints via normal thermal path when available;
-        // the billedToPartner field is included in the order for reprint from Order Detail.
-        // Skipping direct print here as the PrinterContext.printReceipt accepts ReceiptData
-        // which needs full data construction via buildReceipt — same as the existing handlePay path.
-      } catch (e) { console.warn('Print failed:', e) }
+        // Print customer receipt: shows prices, 'Billed to [partner]' and '$0 due'.
+        // Uses the same path as normal checkout via printer.printReceipt.
+        // billedToPartner field triggers the BILLED TO block in buildReceipt.ts.
+        const now = new Date()
+        await printer.printReceipt({
+          businessName: (activeLocation as any)?.businessName || accountProfile?.businessName || '',
+          locationName: activeLocation?.name ?? '',
+          locationAddress: [
+            [(activeLocation as any)?.shopNumber, (activeLocation as any)?.shoppingCentre].filter(Boolean).join(' '),
+            activeLocation?.streetAddress,
+            [activeLocation?.suburb, activeLocation?.state, (activeLocation as any)?.postCode].filter(Boolean).join(' '),
+          ].filter(Boolean).join('\n'),
+          locationPhone: (activeLocation as any)?.phone || '',
+          abn: (activeLocation as any)?.abn || '',
+          orderNumber,
+          orderDate: now.toLocaleDateString('en-AU', { weekday:'long', day:'numeric', month:'long', year:'numeric' }),
+          orderTime: now.toLocaleTimeString('en-AU', { hour:'numeric', minute:'2-digit', hour12:true }),
+          servedBy: staff?.name || undefined,
+          customerName, customerPhone,
+          pickupDay: pickupDate?.toLocaleDateString('en-AU', { weekday:'long' }) ?? '',
+          pickupDateFull: pickupDate?.toLocaleDateString('en-AU', { day:'numeric', month:'long', year:'numeric' }) ?? '',
+          items: items.map(i => ({
+            category: i.category, name: i.name,
+            qty: i.quantity,
+            unitPrice: i.unitPrice + ((i as any).extras ?? []).reduce((s: number, e: any) => s + e.price, 0) + ((i as any).fabric?.price ?? 0),
+            note: (i as any).note ?? '',
+            extras: (i as any).extras ?? [],
+            components: (i as any).components ?? [],
+          })),
+          subtotal: total,
+          total,
+          paidAmount: 0,
+          stillDue: 0,
+          paymentMethod: 'Partner Account',
+          billedToPartner: billedToPartner.partnerName,
+          orderNote: orderNote || undefined,
+        })
+      } catch (e) { console.warn('Partner billing print failed:', e) }
       // Reset sale
       setItems([]); setCustomerName(''); setCustomerPhone(''); setPickupDate(null)
       setOrderNote(''); setAppliedReferral(null); setBilledToPartner(null)

@@ -24,6 +24,7 @@ import { generatePartnerInvoicePdf, downloadInvoicePdf, type InvoiceLineItem } f
 interface BilledOrder {
   id: string
   orderNumberString: string
+  items?: string  // JSON-encoded SaleItem array
   locationName: string
   createdAt: { seconds: number } | null
   partnerAmountOwed: number
@@ -118,10 +119,6 @@ export default function PartnerBillingPage() {
     try {
       const today = new Date().toLocaleDateString('en-CA')
       const dueDate = new Date(Date.now() + 30 * 86400000).toLocaleDateString('en-CA')
-      const year = new Date().getFullYear()
-      const mon  = String(new Date().getMonth() + 1).padStart(2, '0')
-      const invNumber = `SS-${group.partnerName.slice(0, 3).toUpperCase().replace(/\s/g, '')}-${year}${mon}`
-
       // Load billing settings for this account
       const settingsSnap = await getDoc(doc(db, 'accounts', accountId, 'profile', 'billingSettings')).catch(() => null)
       const settings = settingsSnap?.data() ?? {}
@@ -130,6 +127,10 @@ export default function PartnerBillingPage() {
       // Each order is guarded by partnerInvoiceId !== null; if already claimed,
       // the transaction retries and finds 0 eligible orders.
       const eligibleIds = group.uninvoiced.map(o => o.id)
+
+      // Invoice number uses an atomic counter to guarantee uniqueness
+      // across concurrent creates (different partners, same partner second batch, etc.)
+      const invoiceCounterRef = doc(db, 'accounts', accountId, 'counters', 'partnerInvoices')
 
       await runTransaction(db, async (tx) => {
         // Re-read each order inside transaction to detect concurrent claims
@@ -143,18 +144,52 @@ export default function PartnerBillingPage() {
         const eligible_orders = still_eligible.map(d => ({ id: d.id, ...d.data() } as BilledOrder))
         const total = eligible_orders.reduce((s, o) => s + (o.partnerAmountOwed ?? 0), 0)
 
-        // Build immutable line snapshots
-        const lineSnapshots: InvoiceLineItem[] = eligible_orders.map(o => ({
-          orderRef: o.orderNumberString,
-          date: o.createdAt ? new Date(o.createdAt.seconds * 1000).toLocaleDateString('en-CA') : today,
-          description: o.locationName ?? 'Alterations',
-          quantity: 1,
-          unitPriceIncGST: Math.round((o.partnerAmountOwed ?? 0) * 100) / 100,
-        }))
+        // Atomic counter for unique invoice number — prevents duplicate numbers
+        // even if two managers invoice different partners simultaneously
+        const counterDoc = await tx.get(invoiceCounterRef)
+        const nextSeq = (counterDoc.exists() ? (counterDoc.data()?.next ?? 1) : 1) as number
+        const atomicInvNumber = `SS-INV-${String(nextSeq).padStart(4, '0')}`
+        tx.set(invoiceCounterRef, { next: nextSeq + 1 }, { merge: true })
+
+        // Build immutable line snapshots from the actual saved order items.
+        // Each alteration service: name, qty, unit price from the items JSON.
+        // These snapshots are written once and never updated — the PDF will always
+        // render from these saved values, not from current order data.
+        const lineSnapshots: InvoiceLineItem[] = []
+        for (const o of eligible_orders) {
+          let parsedItems: any[] = []
+          try { parsedItems = o.items ? JSON.parse(o.items as any) : [] } catch { parsedItems = [] }
+          if (parsedItems.length === 0) {
+            // Fallback: order-level line if items can't be parsed
+            lineSnapshots.push({
+              orderRef: o.orderNumberString,
+              date: o.createdAt ? new Date(o.createdAt.seconds * 1000).toLocaleDateString('en-CA') : today,
+              description: 'Alterations',
+              quantity: 1,
+              unitPriceIncGST: Math.round((o.partnerAmountOwed ?? 0) * 100) / 100,
+            })
+          } else {
+            // One line per service within the order
+            for (const item of parsedItems) {
+              const unitPrice = Number(item.unitPrice ?? 0)
+              const qty       = Number(item.quantity ?? 1)
+              const extras    = (item.extras ?? []).reduce((s: number, e: any) => s + Number(e.price ?? 0), 0)
+              const perItem   = unitPrice + extras
+              lineSnapshots.push({
+                orderRef: o.orderNumberString,
+                date: o.createdAt ? new Date(o.createdAt.seconds * 1000).toLocaleDateString('en-CA') : today,
+                description: [item.category, item.name].filter(Boolean).join(' — ') || 'Alteration',
+                quantity: qty,
+                unitPriceIncGST: Math.round(perItem * 100) / 100,
+              })
+            }
+          }
+        }
 
         const invRef = doc(collection(db, 'accounts', accountId, 'partnerInvoices'))
         tx.set(invRef, {
-          invoiceNumber:   invNumber,
+          invoiceNumber:   atomicInvNumber,
+          sequence:        nextSeq,  // for ordering/debugging
           partnerId:       group.partnerId,
           partnerName:     group.partnerName,
           orderIds:        eligible_orders.map(o => o.id),
@@ -175,7 +210,7 @@ export default function PartnerBillingPage() {
         for (const o of eligible_orders) {
           tx.update(doc(db, 'accounts', accountId, 'orders', o.id), {
             partnerInvoiceId: invRef.id,
-            invoiceNumber:    invNumber,
+            invoiceNumber:    atomicInvNumber,
           })
         }
       })

@@ -1144,6 +1144,14 @@ export default function RetailPartnerDetailPage() {
         })()}
 
         {/* Action buttons */}
+        {partner.monthlyBillingEnabled && (
+          <button
+            onClick={() => navigate(`/mgmt-partner-billing?partner=${partnerId}`)}
+            className="w-full flex items-center justify-center gap-2 bg-indigo-50 border border-indigo-200 rounded-xl py-3 text-sm font-semibold text-indigo-700 hover:bg-indigo-100 transition-colors shadow-sm mb-3">
+            <FileText size={15} />
+            View Billing &amp; Invoices
+          </button>
+        )}
         <div className="grid grid-cols-2 gap-3">
           <button
             onClick={() => setShowEditSheet(true)}
