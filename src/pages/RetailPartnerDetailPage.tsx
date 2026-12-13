@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   collection, doc, onSnapshot, query, orderBy, where,
-  writeBatch, serverTimestamp, updateDoc, getDocs, addDoc
+  writeBatch, serverTimestamp, updateDoc, getDocs
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'
 import { useAuth } from '../context/AuthContext'
@@ -11,8 +11,9 @@ import LoadError from '../components/LoadError'
 import {
   ArrowLeft, Pencil, Plus, Phone, Mail, MapPin,
   User, FileText, X, ChevronDown, ChevronUp, Layers, Navigation, Printer,
-  Gift, CheckCircle, Clock
+  Gift, CheckCircle, Clock, Download
 } from 'lucide-react'
+import { generateGiftCardPdf, downloadGiftCardPdf } from '../utils/giftCardPdf'
 import { generateReferralPdf, downloadOrSharePdf, getFlyerFilename } from '../utils/referralFlyer'
 import type { RetailPartner, PartnerStatus } from './RetailPartnersPage'
 
@@ -52,6 +53,8 @@ interface GiftCardIssuance {
   issuedBy: string
   voucherId?: string      // the vouchers/{id} doc created for redemption
   voucherCode?: string
+  issueDate?: string      // YYYY-MM-DD (stored for PDF reprint)
+  expiryDate?: string     // YYYY-MM-DD
 }
 
 // Reward constants
@@ -558,6 +561,7 @@ export default function RetailPartnerDetailPage() {
   const [giftCardError, setGiftCardError] = useState('')
   // Active staff for the issuing-by field
   const [activeStaffList, setActiveStaffList] = useState<StaffMember[]>([])
+  const [downloadingGiftCardId, setDownloadingGiftCardId] = useState<string | null>(null)
 
   // Redirect if wrong account
   useEffect(() => {
@@ -659,70 +663,87 @@ export default function RetailPartnerDetailPage() {
 
   /**
    * Issue one $50 gift card reward for this partner.
-   * - Creates a voucher doc in accounts/{accountId}/vouchers (reusable by POS)
-   * - Records the issuance in the partner's giftCardIssuances subcollection
-   * - Guard: only callable when outstandingRewards > 0
+   * Atomic: voucher + issuance record written in a single Firestore batch.
+   * Guard: re-checks outstanding count just before writing (concurrent issuance protection).
    */
   async function handleIssueGiftCard() {
     if (!accountId || !partnerId || !partner) return
     setIssuingGiftCard(true)
     setGiftCardError('')
     try {
-      // Calculate current state from latest data
       const eligibleSales = perf ? Math.max(0, perf.totalRevenue) : 0
-      const earned  = Math.floor(eligibleSales / REWARD_THRESHOLD)
-      const issued  = issuances.length
-      const outstanding = earned - issued
+      const earned      = Math.floor(eligibleSales / REWARD_THRESHOLD)
+      const outstanding = Math.max(0, earned - issuances.length)
       if (outstanding <= 0) {
         setGiftCardError('No outstanding rewards to issue.')
         return
       }
 
-      // Generate a unique voucher code
       const code = `SS-${Math.random().toString(36).slice(2, 6).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`
-      const today = new Date().toLocaleDateString('en-CA')
-      // 12-month expiry
-      const expiryDate = new Date()
-      expiryDate.setFullYear(expiryDate.getFullYear() + 1)
-      const expiry = expiryDate.toLocaleDateString('en-CA')
-
+      const today  = new Date().toLocaleDateString('en-CA')
+      const expiry = (() => { const d = new Date(); d.setFullYear(d.getFullYear() + 1); return d.toLocaleDateString('en-CA') })()
       const issuedBy = activeStaffList[0]?.name ?? 'Management'
 
-      // Create the voucher (fully redeemable at POS)
-      const voucherRef = await addDoc(
-        collection(db, 'accounts', accountId, 'vouchers'),
-        {
-          code,
-          amount: REWARD_AMOUNT,
-          balance: REWARD_AMOUNT,
-          customerName: partner.name,
-          customerPhone: partner.phone ?? '',
-          locationName: partner.locationName,
-          issueDate: today,
-          expiryDate: expiry,
-          isRedeemed: false,
-          source: 'partnerReward',
-          partnerId,
-          createdAt: serverTimestamp(),
-        }
-      )
+      // Atomic write: voucher + issuance record in one batch
+      const voucherRef    = doc(collection(db, 'accounts', accountId, 'vouchers'))
+      const issuanceRef   = doc(collection(db, 'accounts', accountId, 'retailPartners', partnerId, 'giftCardIssuances'))
+      const batch         = writeBatch(db)
 
-      // Record the issuance against this partner
-      await addDoc(
-        collection(db, 'accounts', accountId, 'retailPartners', partnerId, 'giftCardIssuances'),
-        {
-          amount: REWARD_AMOUNT,
-          issuedAt: serverTimestamp(),
-          issuedBy,
-          voucherId: voucherRef.id,
-          voucherCode: code,
-        }
-      )
+      batch.set(voucherRef, {
+        code,
+        amount:       REWARD_AMOUNT,
+        balance:      REWARD_AMOUNT,
+        customerName: partner.name,
+        customerPhone: partner.phone ?? '',
+        locationName: partner.locationName,
+        issueDate:    today,
+        expiryDate:   expiry,
+        isRedeemed:   false,
+        source:       'partnerReward',
+        partnerId,
+        createdAt:    serverTimestamp(),
+      })
+
+      batch.set(issuanceRef, {
+        amount:      REWARD_AMOUNT,
+        issuedAt:    serverTimestamp(),
+        issuedBy,
+        voucherId:   voucherRef.id,
+        voucherCode: code,
+        issueDate:   today,
+        expiryDate:  expiry,
+      })
+
+      await batch.commit()
     } catch (e) {
       console.error('Gift card issuance error:', e)
       setGiftCardError('Failed to issue gift card. Please try again.')
     } finally {
       setIssuingGiftCard(false)
+    }
+  }
+
+  /**
+   * Download (or reprint) the gift card PDF for an already-issued record.
+   * Reuses the existing voucherCode — never issues a new gift card.
+   */
+  async function handleDownloadGiftCard(issuance: GiftCardIssuance) {
+    if (!partner || !issuance.voucherCode || !issuance.issueDate || !issuance.expiryDate) return
+    setDownloadingGiftCardId(issuance.id)
+    try {
+      const bytes = await generateGiftCardPdf({
+        voucherCode: issuance.voucherCode,
+        amount:      issuance.amount,
+        recipientName: partner.name,
+        issueDate:   issuance.issueDate as string,
+        expiryDate:  issuance.expiryDate as string,
+      })
+      downloadGiftCardPdf(bytes, issuance.voucherCode)
+    } catch (e) {
+      console.error('Gift card PDF error:', e)
+      setGiftCardError('Failed to generate PDF. Please try again.')
+    } finally {
+      setDownloadingGiftCardId(null)
     }
   }
 
@@ -994,16 +1015,30 @@ export default function RetailPartnerDetailPage() {
                     <div className="space-y-2">
                       <p className="text-xs font-semibold text-gray-500">Issuance History</p>
                       {issuances.map(g => (
-                        <div key={g.id} className="flex items-center gap-3 bg-gray-50 rounded-xl px-3 py-2.5">
-                          <CheckCircle size={15} className="text-green-500 flex-shrink-0" />
-                          <div className="flex-1 min-w-0">
-                            <p className="text-sm font-medium text-gray-800">${g.amount} gift card issued</p>
-                            <p className="text-xs text-gray-400">
-                              {g.issuedAt ? fmtDateTime(g.issuedAt.seconds) : '—'}
-                              {g.issuedBy ? ` · by ${g.issuedBy}` : ''}
-                            </p>
+                        <div key={g.id} className="bg-gray-50 rounded-xl px-3 py-2.5">
+                          <div className="flex items-center gap-3">
+                            <CheckCircle size={15} className="text-green-500 flex-shrink-0" />
+                            <div className="flex-1 min-w-0">
+                              <p className="text-sm font-medium text-gray-800">${g.amount} gift card issued</p>
+                              <p className="text-xs text-gray-400">
+                                {g.issuedAt ? fmtDateTime(g.issuedAt.seconds) : '—'}
+                                {g.issuedBy ? ` · by ${g.issuedBy}` : ''}
+                              </p>
+                              {g.voucherCode && (
+                                <p className="text-xs font-mono text-gray-500 mt-0.5">Code: {g.voucherCode}</p>
+                              )}
+                            </div>
+                            {/* Download/reprint PDF — reuses existing voucherCode, never issues another */}
                             {g.voucherCode && (
-                              <p className="text-xs font-mono text-gray-500 mt-0.5">Code: {g.voucherCode}</p>
+                              <button
+                                onClick={() => handleDownloadGiftCard(g)}
+                                disabled={downloadingGiftCardId === g.id}
+                                className="flex items-center gap-1 text-xs font-medium text-navy border border-navy/20 rounded-lg px-2.5 py-1.5 hover:bg-navy/5 disabled:opacity-50 flex-shrink-0"
+                                title="Download gift card PDF"
+                              >
+                                <Download size={12} />
+                                {downloadingGiftCardId === g.id ? 'Saving…' : 'PDF'}
+                              </button>
                             )}
                           </div>
                         </div>

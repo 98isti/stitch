@@ -15,10 +15,11 @@ interface Props {
   accountId: string
   onFound: (orderId: string) => void
   onReferralScanned?: (code: string) => void
+  onVoucherScanned?: (code: string) => void  // gift card / voucher QR scan
   onClose: () => void
 }
 
-export default function ScanOrderSheet({ accountId, onFound, onReferralScanned, onClose }: Props) {
+export default function ScanOrderSheet({ accountId, onFound, onReferralScanned, onVoucherScanned, onClose }: Props) {
   const videoRef  = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
@@ -96,6 +97,18 @@ export default function ScanOrderSheet({ accountId, onFound, onReferralScanned, 
         onReferralScanned(code)
       } else {
         setErrorMsg('Referral code scanning is not available here.')
+        setStatus('error')
+      }
+      return
+    }
+
+    // Gift card / voucher QR code (STITCH-VOUCHER:{code})
+    if (barcode.startsWith('STITCH-VOUCHER:')) {
+      const code = barcode.slice(15).trim()
+      if (onVoucherScanned) {
+        onVoucherScanned(code)
+      } else {
+        setErrorMsg('Voucher scanning is not available here.')
         setStatus('error')
       }
       return
