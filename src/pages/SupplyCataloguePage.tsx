@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react'
+import ItemImage from '../components/ItemImage'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { getCategories, getItems } from '../lib/supply'
 import type { SupplyCategory, SupplyItem } from '../types/supply'
-import { Search, Package, Settings, ChevronRight, PlusCircle } from 'lucide-react'
+import { Search, Settings, ChevronRight, PlusCircle } from 'lucide-react'
 
 export default function SupplyCataloguePage() {
   const navigate = useNavigate()
@@ -67,10 +68,7 @@ export default function SupplyCataloguePage() {
               {searchResults.map(item => (
                 <button key={item.id} onClick={() => navigate(`/mgmt-supply/items/${item.id}`)}
                   className="w-full bg-white rounded-2xl border border-gray-200 px-4 py-3 flex items-center gap-3 text-left shadow-sm">
-                  {item.imageUrl
-                    ? <img src={item.imageUrl} className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
-                    : <div className="w-10 h-10 rounded-lg bg-gray-100 flex items-center justify-center flex-shrink-0"><Package size={18} className="text-gray-400" /></div>
-                  }
+                  <ItemImage imageUrl={item.imageUrl} size="w-10 h-10" iconSize={18} />
                   <div className="flex-1 min-w-0">
                     <p className="font-semibold text-sm text-gray-900 truncate">{item.name}</p>
                     <p className="text-xs text-gray-400 mt-0.5">{item.isActive ? 'Active' : 'Inactive'}</p>

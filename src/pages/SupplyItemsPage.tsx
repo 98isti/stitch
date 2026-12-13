@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import ItemImage from '../components/ItemImage'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { getItems, getCategories, toggleItem } from '../lib/supply'
@@ -112,10 +113,7 @@ export default function SupplyItemsPage() {
               <div className="space-y-2">
                 {its.map(item => (
                   <div key={item.id} className="bg-white rounded-2xl border border-gray-200 shadow-sm flex items-center px-4 py-3 gap-3">
-                    {item.imageUrl
-                      ? <img src={item.imageUrl} className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
-                      : <div className="w-10 h-10 rounded-lg bg-gray-100 flex items-center justify-center flex-shrink-0"><Package size={18} className="text-gray-300" /></div>
-                    }
+                    <ItemImage imageUrl={item.imageUrl} size="w-10 h-10" iconSize={18} />
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <p className="font-semibold text-sm text-gray-900 truncate">{item.name}</p>

@@ -22,6 +22,7 @@ const SIMPLE_ACTIVE_STATUSES: RequestStatus[] = ['requested', 'on_hold', 'approv
 const SIMPLE_COMPLETE_STATUS: RequestStatus = 'received'
 import DispatchSheet from '../components/DispatchSheet'
 import RequestItemSheet from '../components/RequestItemSheet'
+import ItemImage from '../components/ItemImage'
 import { Package, Zap, ChevronDown, ChevronUp, Search, X } from 'lucide-react'
 import { useStaff } from '../context/StaffContext'
 
@@ -330,9 +331,7 @@ export default function ShopRequestsPage() {
             return (
               <div key={key} className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
                 <div className="flex items-center gap-3 px-4 py-3">
-                  {line.imageUrl
-                    ? <img src={line.imageUrl} className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
-                    : <div className="w-10 h-10 rounded-lg bg-gray-100 flex items-center justify-center flex-shrink-0"><Package size={16} className="text-gray-300" /></div>}
+                  <ItemImage imageUrl={line.imageUrl} size="w-10 h-10" iconSize={16} />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <p className="font-bold text-sm text-gray-900 truncate">{line.displayName}</p>

@@ -1,4 +1,5 @@
 import { notifyManagement } from '../lib/notifications'
+import ItemImage from '../components/ItemImage'
 import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
@@ -26,7 +27,7 @@ import WishListProductSheet from '../components/WishListProductSheet'
 import WishListCustomSheet from '../components/WishListCustomSheet'
 import ReceiptSheet from '../components/ReceiptSheet'
 import {
-  ClipboardList, Search, Package, ChevronRight, Trash2, AlertTriangle,
+  ClipboardList, Search, ChevronRight, Trash2, AlertTriangle,
   CheckCircle, RotateCcw, Plus, Zap, Clock, ArrowLeft,
 } from 'lucide-react'
 
@@ -269,9 +270,7 @@ export default function WishListPage() {
               {visibleItems.map(item => (
                 <button key={item.id} onClick={() => setSelectedItem(item)}
                   className="w-full bg-white rounded-2xl border border-gray-200 shadow-sm flex items-center gap-3 px-4 py-3 text-left">
-                  {item.imageUrl
-                    ? <img src={item.imageUrl} className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
-                    : <div className="w-10 h-10 rounded-lg bg-gray-100 flex items-center justify-center flex-shrink-0"><Package size={16} className="text-gray-300" /></div>}
+                  <ItemImage imageUrl={item.imageUrl} size="w-10 h-10" iconSize={16} />
                   <p className="flex-1 text-sm font-semibold text-gray-900 truncate">{item.name}</p>
                   <ChevronRight size={16} className="text-gray-300 flex-shrink-0" />
                 </button>
@@ -309,9 +308,7 @@ export default function WishListPage() {
                 {visibleItems.map(item => (
                   <button key={item.id} onClick={() => setSelectedItem(item)}
                     className="w-full bg-white rounded-2xl border border-gray-200 shadow-sm flex items-center gap-3 px-4 py-3 text-left">
-                    {item.imageUrl
-                      ? <img src={item.imageUrl} className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
-                      : <div className="w-10 h-10 rounded-lg bg-gray-100 flex items-center justify-center flex-shrink-0"><Package size={16} className="text-gray-300" /></div>}
+                    <ItemImage imageUrl={item.imageUrl} size="w-10 h-10" iconSize={16} />
                     <p className="flex-1 text-sm font-semibold text-gray-900 truncate">{item.name}</p>
                     <ChevronRight size={16} className="text-gray-300 flex-shrink-0" />
                   </button>
@@ -357,9 +354,7 @@ export default function WishListPage() {
                 {draft.map(item => (
                   <div key={item.draftId} className="bg-white rounded-2xl border border-gray-200 shadow-sm p-4">
                     <div className="flex items-start gap-3">
-                      {item.snapshot.imageUrl
-                        ? <img src={item.snapshot.imageUrl} className="w-12 h-12 rounded-xl object-cover flex-shrink-0" />
-                        : <div className="w-12 h-12 rounded-xl bg-gray-100 flex items-center justify-center flex-shrink-0"><Package size={18} className="text-gray-300" /></div>}
+                      <ItemImage imageUrl={item.snapshot.imageUrl} size="w-12 h-12" iconSize={18} className="rounded-xl" />
                       <div className="flex-1 min-w-0">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
@@ -485,9 +480,7 @@ export default function WishListPage() {
                 {requests.map(r => (
                   <div key={r.id} className="bg-white rounded-2xl border border-gray-200 shadow-sm px-4 py-3">
                     <div className="flex items-start gap-3">
-                      {r.snapshot.imageUrl
-                        ? <img src={r.snapshot.imageUrl} className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
-                        : <div className="w-10 h-10 rounded-lg bg-gray-100 flex items-center justify-center flex-shrink-0"><Package size={16} className="text-gray-300" /></div>}
+                      <ItemImage imageUrl={r.snapshot.imageUrl} size="w-10 h-10" iconSize={16} />
                       <div className="flex-1 min-w-0">
                         <div className="flex items-start justify-between gap-2">
                           <p className="text-sm font-semibold text-gray-900 truncate">{r.snapshot.displayName}</p>
