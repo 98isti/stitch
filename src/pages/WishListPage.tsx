@@ -96,22 +96,30 @@ export default function WishListPage() {
     }).finally(() => setLoading(false))
   }, [accountId])
 
-  // Draft load — stable key: accountId + '/' + locId.
-  // Guard: only load when BOTH accountId AND activeLoc.id are known.
-  // Previously fired on [accountId] only, so activeLoc was often null, loading/saving
-  // under key accountId+'' which would overwrite the real draft when location hydrated.
-  // Also guard against shop-switch: if view is in review mode, don't reload draft mid-flow.
+  // Draft isolation: stable key = accountId + '/' + locId.
+  // draftReady: false until the correct shop's draft is loaded. Guards updateDraft.
   const [draftLocKey, setDraftLocKey] = useState<string | null>(null)
+  const [draftReady, setDraftReady] = useState(false)
+
   useEffect(() => {
-    if (!accountId || !activeLoc?.id) return
-    const key = activeLoc.id
-    // Only load if we haven't loaded for this shop yet, or if the shop changed
-    if (draftLocKey === key) return
-    setDraftLocKey(key)
-    // Don't overwrite an in-progress draft if we're mid-review; just update the key
-    if (!reviewOpen) {
-      setDraft(loadDraft(accountId, key))
+    if (!accountId || !activeLoc?.id) {
+      // Location not yet known: hold in loading state, never use '' as key
+      setDraftReady(false)
+      return
     }
+    const key = activeLoc.id
+    if (draftLocKey === key) return  // already loaded for this shop, nothing to do
+
+    // Shop changed (or first load): clear any in-flight review, load correct draft
+    setDraftLocKey(key)
+    setDraftReady(false)
+    setReviewOpen(false)       // close review to avoid showing wrong shop's items
+    setDraft([])               // clear in-memory draft (prevents carrying old shop items)
+    // Load after a microtask so state clears before setting new draft
+    setTimeout(() => {
+      setDraft(loadDraft(accountId, key))
+      setDraftReady(true)
+    }, 0)
   }, [accountId, activeLoc?.id])
 
   // Load requests & recent when tab changes
@@ -136,14 +144,13 @@ export default function WishListPage() {
       .finally(() => setRequestsLoading(false))
   }, [view, accountId, activeLoc?.id])
 
-  // Persist draft on change — only save when locId is known (guards empty key)
+  // Persist draft on change — only save when draftReady (locId known, correct shop loaded)
   const updateDraft = useCallback((items: DraftItem[]) => {
     setDraft(items)
-    if (accountId && activeLoc?.id) {
+    if (accountId && activeLoc?.id && draftReady) {
       saveDraft(accountId, activeLoc.id, items)
     }
-    // If locId is not yet known, hold in memory only; will be persisted when location hydrates
-  }, [accountId, activeLoc?.id])
+  }, [accountId, activeLoc?.id, draftReady])
 
   // Items for current browse context
   const visibleItems = items.filter(i => {
@@ -155,13 +162,14 @@ export default function WishListPage() {
 
   const subCatsForCat = (catId: string) => subcategories.filter(s => s.categoryId === catId)
 
-  async function addToDraft(item: SupplyItem, variant: SupplyVariant | null, quantity: number, notes?: string) {
+  async function addToDraft(item: SupplyItem, variant: SupplyVariant | null, quantity: number, notes?: string, selectedAttrs?: Record<string, string | number>) {
     const unit = units.find(u => u.id === (variant?.unitId ?? item.unitId)) ?? units[0]
     if (!unit) return
-    const draftItem = buildDraftItem(item, variant, unit, attributes, quantity, notes)
+    const draftItem = buildDraftItem(item, variant, unit, attributes, quantity, notes, selectedAttrs)
     updateDraft([...draft, draftItem])
     setSelectedItem(null)
-    setReviewOpen(true)
+    // Stay in browse — the floating Review request (N) button at the bottom
+    // is now visible, letting staff continue adding before reviewing.
   }
 
   async function addCustomToDraft(name: string, quantity: number, notes?: string, photoDataUrl?: string) {
@@ -238,9 +246,25 @@ export default function WishListPage() {
       <div className="bg-white border-b border-gray-200 px-5 pt-14 pb-0 flex-shrink-0">
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-3">
-            <button onClick={() => navigate(-1)} className="text-gray-400 p-1"><ArrowLeft size={20} /></button>
+            {/* Contextual back: navigates through the browse hierarchy; exits to POS only from root */}
+            <button
+              onClick={() => {
+                if (reviewOpen) { setReviewOpen(false); return }
+                if (view === 'requests') { setView('catalogue'); return }
+                // Catalogue browse hierarchy
+                if (selectedSubCat) { setSelectedSubCat(null); return }
+                if (selectedCat) { setSelectedCat(null); return }
+                // At catalogue root → exit to POS
+                navigate(-1)
+              }}
+              className="p-2 -ml-1 text-gray-500 hover:bg-gray-100 rounded-xl active:bg-gray-200 transition"
+            >
+              <ArrowLeft size={20} />
+            </button>
             <div>
-              <h1 className="text-lg font-bold text-gray-900">Wish List</h1>
+              <h1 className="text-lg font-bold text-gray-900">
+                {reviewOpen ? 'Review request' : selectedSubCat?.name ?? selectedCat?.name ?? 'Wish List'}
+              </h1>
               {activeLoc && <p className="text-xs text-gray-400">{activeLoc.name}</p>}
             </div>
           </div>
