@@ -388,6 +388,13 @@ function RequestCard({ item, selected, onToggle, onReview, onDispatch }: {
               {(item as any).approvedQuantity && (item.status as string) === 'approved' && (item as any).approvedQuantity !== item.quantity && (
                 <p className="text-xs text-green-600 font-semibold mt-0.5">✓ Approved: {(item as any).approvedQuantity} {item.snapshot.unitAbbreviation ?? item.snapshot.unitName}</p>
               )}
+              {item.snapshot.attributeLabels && Object.keys(item.snapshot.attributeLabels).length > 0 && (
+                <div className="flex flex-wrap gap-1 mt-0.5">
+                  {Object.entries(item.snapshot.attributeLabels).map(([k, v]) => (
+                    <span key={k} className="text-xs bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded-md font-medium">{k}: {v}</span>
+                  ))}
+                </div>
+              )}
               {item.notes && <p className="text-xs text-gray-400 italic mt-0.5">"{item.notes}"</p>}
               {(item as any).rejectionReason && <p className="text-xs text-red-500 mt-0.5">Reason: {(item as any).rejectionReason}</p>}
             </div>

@@ -163,12 +163,20 @@ export async function toggleItem(accountId: string, id: string, isActive: boolea
 // ─── Variants ─────────────────────────────────────────────────────────────────
 
 export async function getVariants(accountId: string, itemId: string): Promise<SupplyVariant[]> {
+  // NOTE: do NOT add orderBy('sortOrder') here.
+  // The existing composite index is [itemId, isActive, sortOrder] — it does NOT
+  // serve a query of where(itemId) + orderBy(sortOrder) (isActive must be in the
+  // filter too). Without the matching index Firestore throws a failed-precondition
+  // error which the caller silently swallows, leaving variants empty and
+  // matchedVariant = null — causing the wrong snapshot to be saved.
+  // Sort client-side instead: single-field equality on itemId uses the auto-index.
   const snap = await getDocs(query(
     collection(db, SUPPLY_PATHS.variants(accountId)),
-    where('itemId', '==', itemId),
-    orderBy('sortOrder')
+    where('itemId', '==', itemId)
   ))
-  return snap.docs.map(d => ({ id: d.id, ...d.data() } as SupplyVariant))
+  return snap.docs
+    .map(d => ({ id: d.id, ...d.data() } as SupplyVariant))
+    .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
 }
 
 export async function saveVariant(accountId: string, data: Partial<SupplyVariant>, id?: string): Promise<string> {
