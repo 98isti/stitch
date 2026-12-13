@@ -131,6 +131,16 @@ export default function RequestItemSheet({ item, accountId, currentUserId, curre
                 <span className="font-bold text-green-600">{(item as any).approvedQuantity} {item.snapshot.unitName}</span>
               </div>
             )}
+            {item.snapshot.attributeLabels && Object.keys(item.snapshot.attributeLabels).length > 0 && (
+              <div className="pt-1 border-t border-gray-200">
+                <p className="text-gray-500 text-xs mb-0.5">Variant</p>
+                <div className="flex flex-wrap gap-1.5 mt-0.5">
+                  {Object.entries(item.snapshot.attributeLabels).map(([k, v]) => (
+                    <span key={k} className="text-xs bg-indigo-50 text-indigo-700 px-2 py-1 rounded-lg font-semibold">{k}: {v}</span>
+                  ))}
+                </div>
+              </div>
+            )}
             {item.notes && (
               <div className="pt-1 border-t border-gray-200">
                 <p className="text-gray-500 text-xs mb-0.5">Staff note</p>

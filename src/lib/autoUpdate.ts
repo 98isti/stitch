@@ -24,6 +24,18 @@
 import { PROD_URL, VERSION_URL } from './appConfig'
 import { BUILD_VERSION } from '../buildVersion'
 
+// Extract the exact production hostname once at module load.
+// All auto-update entry points check window.location.hostname against this
+// value using strict equality (≠ .includes or suffix matching).
+// On Cloudflare preview URLs (e.g. *.stitch-5oy.pages.dev) the check fails
+// and no live version metadata is fetched, no redirect to PROD_URL occurs.
+const PROD_HOSTNAME = new URL(PROD_URL).hostname  // → 'pos.stitchapp.com.au'
+
+/** Returns true only when running on the exact production origin. */
+function isProductionOrigin(): boolean {
+  return window.location.hostname === PROD_HOSTNAME
+}
+
 // ── Constants ─────────────────────────────────────────────────────────────────
 const CHECK_INTERVAL_MS      = 5 * 60 * 1000   // 5-minute periodic check
 const CHECK_COOLDOWN_MS      = 60 * 1000        // minimum gap between version-fetch calls
@@ -130,7 +142,8 @@ async function applyUpdateIfSafe(): Promise<void> {
 
 // ── Version check ─────────────────────────────────────────────────────────────
 export async function checkForUpdate(): Promise<void> {
-  if (import.meta.env.DEV) return   // no-op in development
+  if (import.meta.env.DEV) return         // no-op in development
+  if (!isProductionOrigin()) return        // no-op on preview/non-production origins
 
   const now = Date.now()
   if (now - _lastCheckAt < CHECK_COOLDOWN_MS) {
@@ -199,6 +212,7 @@ function onOnline(): void {
  */
 export function initAutoUpdate(): void {
   if (import.meta.env.DEV) return
+  if (!isProductionOrigin()) return        // no-op on preview/non-production origins
   if (_initialised) return
   _initialised = true
 
@@ -217,6 +231,7 @@ export function initAutoUpdate(): void {
  * Respects the 60-second check cooldown — safe to call frequently.
  */
 export function triggerUpdateCheck(): void {
+  if (!isProductionOrigin()) return        // no-op on preview/non-production origins
   if (_pendingUpdate) {
     applyUpdateIfSafe()
   } else {

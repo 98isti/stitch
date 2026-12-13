@@ -1,8 +1,10 @@
 import { notifyManagement } from '../lib/notifications'
+import ItemImage from '../components/ItemImage'
 import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useStaff } from '../context/StaffContext'
+import { useLocations } from '../hooks/useLocations'
 import { getCategories, getSubcategories, getItems, getUnits, getAttributes } from '../lib/supply'
 import { db } from '../lib/firebase'
 import { collection, getDocs, orderBy, query } from 'firebase/firestore'
@@ -10,33 +12,34 @@ import {
   loadDraft, saveDraft, clearDraft, submitWishList,
   getShopRequestItems, getRecentRequestItems,
   buildDraftItem, buildCustomDraftItem,
-  type DraftItem, type WishListRequestItem,
+  type DraftItem, type WishListRequestItem, type RequestStatus,
 } from '../lib/wishlist'
+
+// Simple two-step status display for staff
+const SIMPLE_COMPLETE: RequestStatus = 'received'
+function simpleStatusLabel(status: string): { label: string; colour: string } {
+  return status === SIMPLE_COMPLETE
+    ? { label: 'Complete', colour: 'text-gray-500' }
+    : { label: 'Requested', colour: 'text-blue-600' }
+}
 import type { SupplyCategory, SupplySubcategory, SupplyItem, SupplyVariant, SupplyUnit, SupplyAttribute } from '../types/supply'
 import WishListProductSheet from '../components/WishListProductSheet'
 import WishListCustomSheet from '../components/WishListCustomSheet'
 import ReceiptSheet from '../components/ReceiptSheet'
 import {
-  ClipboardList, Search, Package, ChevronRight, Trash2, AlertTriangle,
+  ClipboardList, Search, ChevronRight, Trash2, AlertTriangle,
   CheckCircle, RotateCcw, Plus, Zap, Clock, ArrowLeft,
 } from 'lucide-react'
 
 type Tab = 'browse' | 'list' | 'requests'
 
-const ACTIVE_LOC_KEY = 'stitch_active_location'
-
-function getActiveLocation(): { id: string; name: string } | null {
-  try {
-    const raw = localStorage.getItem(ACTIVE_LOC_KEY)
-    return raw ? JSON.parse(raw) : null
-  } catch { return null }
-}
-
 export default function WishListPage() {
   const navigate = useNavigate()
   const { accountId } = useAuth()
   const { staff } = useStaff()
-  const activeLoc = getActiveLocation()
+  // Use useLocations canonical activeLocation — it stores a raw loc ID string;
+  // the local getActiveLocation() parsed it as JSON which threw on a bare ID string.
+  const { activeLocation: activeLoc } = useLocations(accountId)
 
   const [tab, setTab] = useState<Tab>('browse')
   // Catalogue data
@@ -61,6 +64,7 @@ export default function WishListPage() {
   const [requests, setRequests] = useState<WishListRequestItem[]>([])
   const [recent, setRecent] = useState<WishListRequestItem[]>([])
   const [requestsLoading, setRequestsLoading] = useState(false)
+  const [requestsError, setRequestsError] = useState<string | null>(null)
 
   // Submission
   const [confirmingReceipt, setConfirmingReceipt] = useState<WishListRequestItem[]>([])
@@ -101,10 +105,22 @@ export default function WishListPage() {
   useEffect(() => {
     if (tab !== 'requests' || !accountId || !activeLoc?.id) return
     setRequestsLoading(true)
+    setRequestsError(null)
     Promise.all([
       getShopRequestItems(accountId, activeLoc.id),
       getRecentRequestItems(accountId, activeLoc.id),
-    ]).then(([reqs, rec]) => { setRequests(reqs); setRecent(rec) }).finally(() => setRequestsLoading(false))
+    ])
+      .then(([reqs, rec]) => { setRequests(reqs); setRecent(rec) })
+      .catch(err => {
+        // Show explicit error so a Firestore index failure never looks like empty.
+        console.error('Shop requests load error:', err)
+        setRequestsError(
+          err?.code === 'failed-precondition'
+            ? 'Could not load requests: a required Firestore index is missing. Contact support.'
+            : 'Could not load requests. Please try again.'
+        )
+      })
+      .finally(() => setRequestsLoading(false))
   }, [tab, accountId, activeLoc?.id])
 
   // Persist draft on change
@@ -139,9 +155,12 @@ export default function WishListPage() {
     setTab('list')
   }
 
-  async function handleSubmit() {
+  // Optionally pass the location explicitly (from location picker) to avoid
+  // the stale-closure bug where setTimeout captures an old effectiveLoc.
+  async function handleSubmit(explicitLoc?: { id: string; name: string }) {
     if (!accountId || draft.length === 0) return
-    if (!effectiveLoc) {
+    const submitLoc = explicitLoc ?? effectiveLoc
+    if (!submitLoc) {
       if (allLocations.length === 0 && accountId) {
         getDocs(query(collection(db, 'accounts', accountId, 'locations'), orderBy('name')))
           .then(snap => setAllLocations(snap.docs.map(d => ({ id: d.id, name: (d.data() as any).name }))))
@@ -154,8 +173,8 @@ export default function WishListPage() {
     try {
       await submitWishList({
         accountId,
-        locationId: effectiveLoc.id,
-        locationName: effectiveLoc.name,
+        locationId: submitLoc.id,
+        locationName: submitLoc.name,
         employeeId: staff?.id ?? 'manager',
         employeeName: staff?.name ?? 'Manager',
         items: draft,
@@ -168,10 +187,10 @@ export default function WishListPage() {
       await notifyManagement(
         accountId,
         hasUrgent ? 'wish_list_urgent' : 'wish_list_submitted',
-        hasUrgent ? `⚡ Urgent request from ${effectiveLoc.name}` : `New wish list from ${effectiveLoc.name}`,
+        hasUrgent ? `⚡ Urgent request from ${submitLoc.name}` : `New wish list from ${submitLoc.name}`,
         `${staff?.name ?? 'Staff'} submitted a wish list with ${draft.length} item${draft.length !== 1 ? 's' : ''}${hasUrgent ? ' (includes urgent items)' : ''}.`,
-        'wish_list_submit_' + accountId + '_' + effectiveLoc.id + '_' + Date.now(),
-        { locationId: effectiveLoc.id, locationName: effectiveLoc.name, priority: hasUrgent ? 'urgent' : 'normal' }
+        'wish_list_submit_' + accountId + '_' + submitLoc.id + '_' + Date.now(),
+        { locationId: submitLoc.id, locationName: submitLoc.name, priority: hasUrgent ? 'urgent' : 'normal' }
       ).catch(() => {})  // non-blocking — don't fail the submit if notification fails
     } catch (e) {
       setSubmitError('Submission failed. Your list is saved — please try again.')
@@ -251,9 +270,7 @@ export default function WishListPage() {
               {visibleItems.map(item => (
                 <button key={item.id} onClick={() => setSelectedItem(item)}
                   className="w-full bg-white rounded-2xl border border-gray-200 shadow-sm flex items-center gap-3 px-4 py-3 text-left">
-                  {item.imageUrl
-                    ? <img src={item.imageUrl} className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
-                    : <div className="w-10 h-10 rounded-lg bg-gray-100 flex items-center justify-center flex-shrink-0"><Package size={16} className="text-gray-300" /></div>}
+                  <ItemImage imageUrl={item.imageUrl} size="w-10 h-10" iconSize={16} />
                   <p className="flex-1 text-sm font-semibold text-gray-900 truncate">{item.name}</p>
                   <ChevronRight size={16} className="text-gray-300 flex-shrink-0" />
                 </button>
@@ -291,9 +308,7 @@ export default function WishListPage() {
                 {visibleItems.map(item => (
                   <button key={item.id} onClick={() => setSelectedItem(item)}
                     className="w-full bg-white rounded-2xl border border-gray-200 shadow-sm flex items-center gap-3 px-4 py-3 text-left">
-                    {item.imageUrl
-                      ? <img src={item.imageUrl} className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
-                      : <div className="w-10 h-10 rounded-lg bg-gray-100 flex items-center justify-center flex-shrink-0"><Package size={16} className="text-gray-300" /></div>}
+                    <ItemImage imageUrl={item.imageUrl} size="w-10 h-10" iconSize={16} />
                     <p className="flex-1 text-sm font-semibold text-gray-900 truncate">{item.name}</p>
                     <ChevronRight size={16} className="text-gray-300 flex-shrink-0" />
                   </button>
@@ -339,9 +354,7 @@ export default function WishListPage() {
                 {draft.map(item => (
                   <div key={item.draftId} className="bg-white rounded-2xl border border-gray-200 shadow-sm p-4">
                     <div className="flex items-start gap-3">
-                      {item.snapshot.imageUrl
-                        ? <img src={item.snapshot.imageUrl} className="w-12 h-12 rounded-xl object-cover flex-shrink-0" />
-                        : <div className="w-12 h-12 rounded-xl bg-gray-100 flex items-center justify-center flex-shrink-0"><Package size={18} className="text-gray-300" /></div>}
+                      <ItemImage imageUrl={item.snapshot.imageUrl} size="w-12 h-12" iconSize={18} className="rounded-xl" />
                       <div className="flex-1 min-w-0">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
@@ -403,7 +416,7 @@ export default function WishListPage() {
                 </div>
               )}
 
-              <button onClick={handleSubmit} disabled={submitting || draft.length === 0}
+              <button onClick={() => handleSubmit()} disabled={submitting || draft.length === 0}
                 className="w-full bg-navy text-white py-4 rounded-2xl font-bold text-base disabled:opacity-40 shadow-lg shadow-navy/20">
                 {submitting ? 'Submitting…' : `Submit ${draft.length} item${draft.length !== 1 ? 's' : ''} →`}
               </button>
@@ -417,6 +430,16 @@ export default function WishListPage() {
         <div className="flex-1 overflow-y-auto px-5 py-5">
           {requestsLoading ? (
             <p className="text-sm text-gray-400 text-center py-16">Loading…</p>
+          ) : requestsError ? (
+            <div className="flex flex-col items-center gap-3 py-16">
+              <p className="text-sm text-red-500 text-center">{requestsError}</p>
+              <button
+                onClick={() => { setRequestsError(null); setRequestsLoading(true) }}
+                className="text-xs text-navy underline"
+              >
+                Retry
+              </button>
+            </div>
           ) : (
             <>
               {/* Quick reorder */}
@@ -457,18 +480,14 @@ export default function WishListPage() {
                 {requests.map(r => (
                   <div key={r.id} className="bg-white rounded-2xl border border-gray-200 shadow-sm px-4 py-3">
                     <div className="flex items-start gap-3">
-                      {r.snapshot.imageUrl
-                        ? <img src={r.snapshot.imageUrl} className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
-                        : <div className="w-10 h-10 rounded-lg bg-gray-100 flex items-center justify-center flex-shrink-0"><Package size={16} className="text-gray-300" /></div>}
+                      <ItemImage imageUrl={r.snapshot.imageUrl} size="w-10 h-10" iconSize={16} />
                       <div className="flex-1 min-w-0">
                         <div className="flex items-start justify-between gap-2">
                           <p className="text-sm font-semibold text-gray-900 truncate">{r.snapshot.displayName}</p>
-                          <span className={"text-xs px-2 py-0.5 rounded-full flex-shrink-0 capitalize font-semibold " + (
-                        (r.status as string) === 'approved' ? 'bg-green-100 text-green-600' :
-                        (r.status as string) === 'on_the_way' ? 'bg-blue-100 text-blue-700' :
-                        (r.status as string) === 'ready_to_send' ? 'bg-yellow-100 text-yellow-700' :
-                        (r.status as string) === 'received' ? 'bg-gray-100 text-gray-500' : 'bg-blue-100 text-blue-600'
-                      )}>{(r.status as string) === 'ready_to_send' ? 'Ready' : (r.status as string) === 'on_the_way' ? 'On the way' : r.status}</span>
+                          {/* Simple two-step status: Requested or Complete */}
+                          {(() => { const { label, colour } = simpleStatusLabel(r.status as string); return (
+                            <span className={`text-xs px-2 py-0.5 rounded-full flex-shrink-0 font-semibold border ${r.status === SIMPLE_COMPLETE ? 'bg-gray-100 border-gray-200' : 'bg-blue-50 border-blue-200'} ${colour}`}>{label}</span>
+                          ) })()}
                         </div>
                         <p className="text-xs text-gray-500 mt-0.5">{r.quantity} {r.snapshot.unitName} · by {r.submittedByName}</p>
                         <p className="text-xs text-gray-400 mt-0.5">
@@ -514,8 +533,14 @@ export default function WishListPage() {
           onSaved={async () => {
             setConfirmingReceipt([])
             if (accountId && activeLoc?.id) {
-              const [reqs, rec] = await Promise.all([getShopRequestItems(accountId, activeLoc.id), getRecentRequestItems(accountId, activeLoc.id)])
-              setRequests(reqs); setRecent(rec)
+              try {
+                const [reqs, rec] = await Promise.all([getShopRequestItems(accountId, activeLoc.id), getRecentRequestItems(accountId, activeLoc.id)])
+                setRequests(reqs); setRecent(rec); setRequestsError(null)
+              } catch (e: any) {
+                setRequestsError(e?.code === 'failed-precondition'
+                  ? 'Could not load requests: a required Firestore index is missing. Contact support.'
+                  : 'Could not load requests. Please try again.')
+              }
             }
           }}
         />
@@ -538,7 +563,7 @@ export default function WishListPage() {
             <p className="text-sm text-gray-400 mb-5">Which shop is this request for?</p>
             <div className="space-y-2">
               {allLocations.map(loc => (
-                <button key={loc.id} onClick={() => { setManualLoc(loc); setShowLocPicker(false); setTimeout(handleSubmit, 50) }}
+                <button key={loc.id} onClick={() => { setManualLoc(loc); setShowLocPicker(false); handleSubmit(loc) }}
                   className="w-full text-left px-4 py-3 rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 font-semibold text-sm text-gray-900">
                   {loc.name}
                 </button>

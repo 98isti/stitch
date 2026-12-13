@@ -2,7 +2,8 @@ import { useState, useEffect } from 'react'
 import { getVariants } from '../lib/supply'
 import { getOutstandingForVariant, type WishListRequestItem } from '../lib/wishlist'
 import type { SupplyItem, SupplyVariant, SupplyUnit, SupplyAttribute } from '../types/supply'
-import { Package, X, AlertTriangle, Check } from 'lucide-react'
+import ItemImage from '../components/ItemImage'
+import { X, AlertTriangle, Check } from 'lucide-react'
 
 interface Props {
   accountId: string
@@ -100,9 +101,7 @@ export default function WishListProductSheet({
         {/* Header */}
         <div className="flex items-center justify-between px-5 pt-4 pb-3 flex-shrink-0">
           <div className="flex items-center gap-3">
-            {item.imageUrl
-              ? <img src={item.imageUrl} className="w-12 h-12 rounded-xl object-cover flex-shrink-0" />
-              : <div className="w-12 h-12 rounded-xl bg-gray-100 flex items-center justify-center flex-shrink-0"><Package size={20} className="text-gray-300" /></div>}
+            <ItemImage imageUrl={item.imageUrl} size="w-12 h-12" iconSize={20} className="rounded-xl" />
             <div>
               <h2 className="font-bold text-gray-900">{item.name}</h2>
               {item.description && <p className="text-xs text-gray-400 mt-0.5 line-clamp-1">{item.description}</p>}

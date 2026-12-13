@@ -3,7 +3,7 @@
 
 import {
   collection, doc, addDoc, getDocs, query, where, orderBy,
-  serverTimestamp, writeBatch, limit, Timestamp,
+  serverTimestamp, writeBatch, limit, Timestamp, updateDoc,
 } from 'firebase/firestore'
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage'
 import { db, storage } from './firebase'
@@ -250,13 +250,36 @@ export async function getShopRequestItems(
   locationId: string,
   limitN = 50,
 ): Promise<WishListRequestItem[]> {
+  // Index situation:
+  //   The ideal query is where(locationId) + orderBy(submittedAt DESC) + limit(N).
+  //   The required composite index [locationId ASC, submittedAt DESC] is defined in
+  //   firestore.indexes.json but is NOT deployed to the shared Firebase project.
+  //   Adding orderBy without that index throws 'failed-precondition' at runtime.
+  //
+  // Safe approach (no Firestore index required):
+  //   Single equality filter on locationId — uses the auto-index, never throws.
+  //   NO server-side limit: applying limit() before orderBy returns arbitrary docs,
+  //   so a new request submitted when >limitN docs exist may not be in the result.
+  //   Instead: load ALL docs for the shop, sort client-side, then slice limitN.
+  //   For a staff-side shop history (realistic: tens to low hundreds of items)
+  //   this is bounded and correct.
+  //
+  //   Legacy missing timestamp: items without submittedAt sort to seconds=0 (oldest).
+  //   Shop isolation: locationId equality filter + accountId in Firestore path ensures
+  //   no cross-shop or cross-tenant reads.
   const snap = await getDocs(query(
     collection(db, `accounts/${accountId}/supplyRequestItems`),
     where('locationId', '==', locationId),
-    orderBy('submittedAt', 'desc'),
-    limit(limitN),
+    // No limit() here — see note above. limitN applied after sort.
   ))
-  return snap.docs.map(d => ({ id: d.id, ...d.data() } as WishListRequestItem))
+  return snap.docs
+    .map(d => ({ id: d.id, ...d.data() } as WishListRequestItem))
+    .sort((a, b) => {
+      const ta = (a.submittedAt as any)?.seconds ?? 0
+      const tb = (b.submittedAt as any)?.seconds ?? 0
+      return tb - ta  // newest first
+    })
+    .slice(0, limitN)  // take newest limitN after sort
 }
 
 export async function getRecentRequestItems(
@@ -264,14 +287,23 @@ export async function getRecentRequestItems(
   locationId: string,
   limitN = 20,
 ): Promise<WishListRequestItem[]> {
+  // Same index-avoidance strategy as getShopRequestItems:
+  // Single equality filter only — isCustom filtered client-side.
+  // Same no-server-limit approach as getShopRequestItems — see that function's note.
+  // isCustom filter applied client-side. limitN applied after sort.
   const snap = await getDocs(query(
     collection(db, `accounts/${accountId}/supplyRequestItems`),
     where('locationId', '==', locationId),
-    where('isCustom', '==', false),
-    orderBy('submittedAt', 'desc'),
-    limit(limitN),
   ))
-  return snap.docs.map(d => ({ id: d.id, ...d.data() } as WishListRequestItem))
+  return snap.docs
+    .map(d => ({ id: d.id, ...d.data() } as WishListRequestItem))
+    .filter(item => !item.isCustom)
+    .sort((a, b) => {
+      const ta = (a.submittedAt as any)?.seconds ?? 0
+      const tb = (b.submittedAt as any)?.seconds ?? 0
+      return tb - ta
+    })
+    .slice(0, limitN)
 }
 
 // Check for outstanding (requested) items for the same product at this shop
@@ -333,7 +365,30 @@ export interface ManagementAction {
   reviewedByName: string
 }
 
-// ─── Management actions ───────────────────────────────────────────────────────
+// ─── Simple two-step completion ──────────────────────────────────────────────
+
+/**
+ * Mark a supply request item as Complete (sent to shop).
+ * Sets status to 'received' — the existing terminal state for a fulfilled item.
+ * Idempotent: safe to call on an already-'received' item (write is a no-op in effect).
+ * Never creates new records or external dispatch; account+shop-scoped via Firestore path.
+ */
+export async function markItemComplete(
+  accountId: string,
+  itemId: string,
+  markedByName: string,
+): Promise<void> {
+  const ref = doc(db, `accounts/${accountId}/supplyRequestItems`, itemId)
+  await updateDoc(ref, {
+    status: 'received' as RequestStatus,
+    markedCompleteAt: serverTimestamp(),
+    markedCompleteByName: markedByName,
+    // Preserve any existing approval/dispatch history by not touching statusHistory —
+    // existing audit trail is kept intact.
+  })
+}
+
+// ─── Management actions ─────────────────────────────────────────────────────────
 
 import { runTransaction } from 'firebase/firestore'
 
@@ -355,12 +410,14 @@ export async function applyManagementAction(
       throw new Error(`Cannot transition from ${currentStatus} to ${action.status}`)
     }
 
+    // Build history entry without undefined fields — Firestore rejects undefined
+    // inside arrays (e.g. comment is optional and must be omitted when blank).
     const historyEntry: StatusHistoryEntry = {
       status: action.status,
       by: currentUserId,
       byName: action.reviewedByName,
       at: Timestamp.now(),  // serverTimestamp() not allowed inside arrays
-      comment: action.comment,
+      ...(action.comment ? { comment: action.comment } : {}),
     }
 
     const update: Record<string, any> = {
