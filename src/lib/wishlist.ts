@@ -3,7 +3,7 @@
 
 import {
   collection, doc, addDoc, getDocs, query, where, orderBy,
-  serverTimestamp, writeBatch, limit, Timestamp,
+  serverTimestamp, writeBatch, limit, Timestamp, updateDoc,
 } from 'firebase/firestore'
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage'
 import { db, storage } from './firebase'
@@ -350,7 +350,30 @@ export interface ManagementAction {
   reviewedByName: string
 }
 
-// ─── Management actions ───────────────────────────────────────────────────────
+// ─── Simple two-step completion ──────────────────────────────────────────────
+
+/**
+ * Mark a supply request item as Complete (sent to shop).
+ * Sets status to 'received' — the existing terminal state for a fulfilled item.
+ * Idempotent: safe to call on an already-'received' item (write is a no-op in effect).
+ * Never creates new records or external dispatch; account+shop-scoped via Firestore path.
+ */
+export async function markItemComplete(
+  accountId: string,
+  itemId: string,
+  markedByName: string,
+): Promise<void> {
+  const ref = doc(db, `accounts/${accountId}/supplyRequestItems`, itemId)
+  await updateDoc(ref, {
+    status: 'received' as RequestStatus,
+    markedCompleteAt: serverTimestamp(),
+    markedCompleteByName: markedByName,
+    // Preserve any existing approval/dispatch history by not touching statusHistory —
+    // existing audit trail is kept intact.
+  })
+}
+
+// ─── Management actions ─────────────────────────────────────────────────────────
 
 import { runTransaction } from 'firebase/firestore'
 

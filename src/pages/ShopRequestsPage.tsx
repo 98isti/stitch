@@ -3,13 +3,35 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import {
   getAllRequestItems, getDashboardCounts, getPurchasingList, bulkApprove, bulkHold,
+  markItemComplete,
   type WishListRequestItem, type RequestStatus, type PurchasingLineItem,
 } from '../lib/wishlist'
+
+/**
+ * SIMPLE_MODE = true: two-step Wish List UI.
+ *   Staff see Requested / Complete only.
+ *   Management see shop queue + single "Mark Complete" action.
+ *   All intermediate approval/dispatch/hold/review controls are hidden
+ *   (preserved in code; set false to restore full workflow).
+ */
+const SIMPLE_MODE = true
+
+// Simple display: statuses that are "Requested" (not yet sent to shop)
+const SIMPLE_ACTIVE_STATUSES: RequestStatus[] = ['requested', 'on_hold', 'approved', 'ready_to_send', 'on_the_way']
+// Simple display: "Complete" (supplies sent)
+const SIMPLE_COMPLETE_STATUS: RequestStatus = 'received'
 import DispatchSheet from '../components/DispatchSheet'
 import RequestItemSheet from '../components/RequestItemSheet'
 import { Package, Zap, ChevronDown, ChevronUp, Search, X } from 'lucide-react'
+import { useStaff } from '../context/StaffContext'
 
 type View = 'all' | 'byShop' | 'byItem'
+
+// Simple two-step labels (used in SIMPLE_MODE)
+const SIMPLE_STATUS_CONFIG: Record<string, { label: string; colour: string; bg: string }> = {
+  active:    { label: 'Requested', colour: 'text-blue-600',  bg: 'bg-blue-50 border-blue-200' },
+  complete:  { label: 'Complete',  colour: 'text-gray-500',  bg: 'bg-gray-100 border-gray-200' },
+}
 
 const STATUS_CONFIG: Record<RequestStatus, { label: string; colour: string; bg: string }> = {
   requested:     { label: 'New',          colour: 'text-blue-600',   bg: 'bg-blue-50 border-blue-200' },
@@ -22,6 +44,11 @@ const STATUS_CONFIG: Record<RequestStatus, { label: string; colour: string; bg: 
 }
 
 function StatusBadge({ status }: { status: RequestStatus }) {
+  if (SIMPLE_MODE) {
+    const isComplete = status === SIMPLE_COMPLETE_STATUS
+    const c = isComplete ? SIMPLE_STATUS_CONFIG.complete : SIMPLE_STATUS_CONFIG.active
+    return <span className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${c.bg} ${c.colour}`}>{c.label}</span>
+  }
   const c = STATUS_CONFIG[status]
   return <span className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${c.bg} ${c.colour}`}>{c.label}</span>
 }
@@ -35,7 +62,8 @@ export default function ShopRequestsPage() {
   const navigate = useNavigate()
   const { accountId, user } = useAuth()
 
-  const [view, setView] = useState<View>('all')
+  const [view, setView] = useState<View>(SIMPLE_MODE ? 'byShop' : 'all')
+  const [completing, setCompleting] = useState<Set<string>>(new Set())
   const [items, setItems] = useState<WishListRequestItem[]>([])
   const [purchasing, setPurchasing] = useState<PurchasingLineItem[]>([])
   const [counts, setCounts] = useState({ newCount: 0, approvedCount: 0, onHoldCount: 0, urgentCount: 0 })
@@ -49,6 +77,22 @@ export default function ShopRequestsPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [bulking, setBulking] = useState(false)
   const [bulkConfirm, setBulkConfirm] = useState<'approve' | 'hold' | null>(null)
+
+  const { staff } = useStaff()
+
+  async function handleMarkComplete(item: WishListRequestItem) {
+    if (completing.has(item.id)) return  // already in-flight (idempotency guard)
+    setCompleting(prev => new Set(prev).add(item.id))
+    try {
+      await markItemComplete(accountId!, item.id, (staff as any)?.name ?? 'Management')
+      // Refresh item list in-place
+      setItems(prev => prev.map(i => i.id === item.id ? ({ ...i, status: 'received' as RequestStatus } as WishListRequestItem) : i))
+    } catch (e) {
+      console.error('markItemComplete error:', e)
+    } finally {
+      setCompleting(prev => { const s = new Set(prev); s.delete(item.id); return s })
+    }
+  }
 
   // Review sheet
   const [reviewing, setReviewing] = useState<WishListRequestItem | null>(null)
@@ -95,8 +139,12 @@ export default function ShopRequestsPage() {
   // By-shop grouping
   const byShop = locations.map(([id, name]) => ({
     id, name,
-    outstanding: items.filter(i => i.locationId === id && ['requested', 'on_hold'].includes(i.status)).length,
-    urgent: items.filter(i => i.locationId === id && i.isUrgent && ['requested', 'on_hold'].includes(i.status)).length,
+    outstanding: SIMPLE_MODE
+      ? items.filter(i => i.locationId === id && SIMPLE_ACTIVE_STATUSES.includes(i.status as RequestStatus)).length
+      : items.filter(i => i.locationId === id && ['requested', 'on_hold'].includes(i.status)).length,
+    urgent: SIMPLE_MODE
+      ? items.filter(i => i.locationId === id && i.isUrgent && SIMPLE_ACTIVE_STATUSES.includes(i.status as RequestStatus)).length
+      : items.filter(i => i.locationId === id && i.isUrgent && ['requested', 'on_hold'].includes(i.status)).length,
     items: items.filter(i => i.locationId === id),
   }))
 
@@ -121,7 +169,10 @@ export default function ShopRequestsPage() {
   }
 
   function selectAll() {
-    const eligible = filtered.filter(i => ['requested', 'on_hold'].includes(i.status))
+    // In simple mode: show all non-rejected items; in full mode: only requestable
+    const eligible = SIMPLE_MODE
+      ? filtered.filter(i => (i.status as string) !== 'rejected')
+      : filtered.filter(i => ['requested', 'on_hold'].includes(i.status))
     if (selected.size === eligible.length) setSelected(new Set())
     else setSelected(new Set(eligible.map(i => i.id)))
   }
@@ -159,15 +210,17 @@ export default function ShopRequestsPage() {
           ))}
         </div>
 
-        {/* View tabs */}
-        <div className="flex gap-1 bg-gray-100 rounded-xl p-1">
-          {(['all', 'byShop', 'byItem'] as View[]).map(v => (
-            <button key={v} onClick={() => { setView(v); setSelected(new Set()) }}
-              className={`flex-1 py-2 rounded-lg text-xs font-semibold transition ${view === v ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500'}`}>
-              {v === 'all' ? 'All' : v === 'byShop' ? 'By Shop' : 'Purchasing'}
-            </button>
-          ))}
-        </div>
+        {/* View tabs — hidden in SIMPLE_MODE (only By Shop shown) */}
+        {!SIMPLE_MODE && (
+          <div className="flex gap-1 bg-gray-100 rounded-xl p-1">
+            {(['all', 'byShop', 'byItem'] as View[]).map(v => (
+              <button key={v} onClick={() => { setView(v); setSelected(new Set()) }}
+                className={`flex-1 py-2 rounded-lg text-xs font-semibold transition ${view === v ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500'}`}>
+                {v === 'all' ? 'All' : v === 'byShop' ? 'By Shop' : 'Purchasing'}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* ─── ALL VIEW ─── */}
@@ -191,8 +244,8 @@ export default function ShopRequestsPage() {
             </div>
           </div>
 
-          {/* Bulk action bar */}
-          {selected.size > 0 && (
+          {/* Bulk action bar — hidden in SIMPLE_MODE */}
+          {!SIMPLE_MODE && selected.size > 0 && (
             <div className="mx-5 mb-2 bg-navy rounded-xl px-4 py-3 flex items-center justify-between flex-shrink-0">
               <p className="text-white text-sm font-semibold">{selected.size} selected</p>
               <div className="flex gap-2">
@@ -220,7 +273,9 @@ export default function ShopRequestsPage() {
               <RequestCard key={item.id} item={item} selected={selected.has(item.id)}
                 onToggle={() => toggleSelect(item.id)}
                 onReview={() => setReviewing(item)}
-                onDispatch={(i, mode) => { setDispatchMode(mode); setDispatching([i]) }} />
+                onDispatch={(i, mode) => { setDispatchMode(mode); setDispatching([i]) }}
+                onMarkComplete={handleMarkComplete}
+                completing={completing.has(item.id)} />
             ))}
           </div>
         </div>
@@ -255,7 +310,8 @@ export default function ShopRequestsPage() {
               </div>
               <div className="flex-1 overflow-y-auto px-5 pb-10 space-y-2">
                 {shopItems.map(item => (
-                  <RequestCard key={item.id} item={item} selected={false} onToggle={() => {}} onReview={() => setReviewing(item)} />
+                  <RequestCard key={item.id} item={item} selected={false} onToggle={() => {}} onReview={() => setReviewing(item)}
+                    onMarkComplete={handleMarkComplete} completing={completing.has(item.id)} />
                 ))}
               </div>
             </div>
@@ -358,9 +414,11 @@ export default function ShopRequestsPage() {
 
 // ─── Shared request card ──────────────────────────────────────────────────────
 
-function RequestCard({ item, selected, onToggle, onReview, onDispatch }: {
+function RequestCard({ item, selected, onToggle, onReview, onDispatch, onMarkComplete, completing }: {
   item: WishListRequestItem; selected: boolean; onToggle: () => void; onReview: () => void
   onDispatch?: (item: WishListRequestItem, mode: "ready_to_send" | "dispatch") => void
+  onMarkComplete?: (item: WishListRequestItem) => void
+  completing?: boolean
 }) {
   const isEligible = ['requested', 'on_hold'].includes(item.status)
   return (
@@ -400,15 +458,29 @@ function RequestCard({ item, selected, onToggle, onReview, onDispatch }: {
             </div>
             <div className="flex flex-col items-end gap-1.5 flex-shrink-0">
               <StatusBadge status={item.status as RequestStatus} />
-              <button onClick={onReview}
-                className="text-xs text-navy font-semibold border border-navy/20 px-2.5 py-1 rounded-lg hover:bg-blue-50 transition">
-                Review
-              </button>
-              {(['approved','ready_to_send','on_the_way']).includes(item.status as string) && onDispatch && (
-                <button onClick={() => onDispatch(item, 'dispatch')}
-                  className="text-xs text-green-600 font-semibold border border-green-200 px-2.5 py-1 rounded-lg hover:bg-green-50 transition">
-                  {(item.status as string) === 'on_the_way' ? 'More' : 'Dispatch'}
-                </button>
+              {SIMPLE_MODE ? (
+                // Simple mode: single "Mark Complete" action; hidden when already complete
+                item.status !== SIMPLE_COMPLETE_STATUS && onMarkComplete && (
+                  <button
+                    onClick={() => onMarkComplete(item)}
+                    disabled={completing}
+                    className="text-xs text-green-700 font-semibold border border-green-300 bg-green-50 px-2.5 py-1 rounded-lg hover:bg-green-100 transition disabled:opacity-40">
+                    {completing ? 'Saving…' : 'Mark Complete'}
+                  </button>
+                )
+              ) : (
+                <>
+                  <button onClick={onReview}
+                    className="text-xs text-navy font-semibold border border-navy/20 px-2.5 py-1 rounded-lg hover:bg-blue-50 transition">
+                    Review
+                  </button>
+                  {(['approved','ready_to_send','on_the_way']).includes(item.status as string) && onDispatch && (
+                    <button onClick={() => onDispatch(item, 'dispatch')}
+                      className="text-xs text-green-600 font-semibold border border-green-200 px-2.5 py-1 rounded-lg hover:bg-green-50 transition">
+                      {(item.status as string) === 'on_the_way' ? 'More' : 'Dispatch'}
+                    </button>
+                  )}
+                </>
               )}
             </div>
           </div>
