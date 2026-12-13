@@ -2031,12 +2031,17 @@ export default function POSPage() {
           onReferralScanned={accountId === SEW_SMART_ACCOUNT_ID ? async (code) => {
             // Lookup BEFORE closing: all state updates (setAppliedReferral, setDiscount,
             // setShowScanner) land in one React batch → single render → banner appears immediately.
-            // Previously setShowScanner(false) fired first, re-render unmounted the scanner,
-            // then applyReferral's async state updates arrived at low priority in React 18
-            // Concurrent Mode and were deferred until the next user interaction.
             await lookupReferralCode(code)
             setShowScanner(false)
           } : undefined}
+          onVoucherScanned={async (code) => {
+            // Gift card / voucher QR scan during order creation.
+            // Reuses existing lookupVoucherByCode which queries accounts/{id}/vouchers by code.
+            // Same batch-before-close pattern as referral scan to avoid deferred state updates.
+            await lookupVoucherByCode(code)
+            setShowScanner(false)
+            setShowVoucherEntry(true)   // show the voucher panel so staff can confirm/apply
+          }}
           onClose={() => setShowScanner(false)}
         />
       )}
