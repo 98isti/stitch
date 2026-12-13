@@ -4,6 +4,7 @@ import { db } from '../lib/firebase'
 import { withRetry } from '../lib/withRetry'
 import LoadError from '../components/LoadError'
 import { useAuth } from '../context/AuthContext'
+import { useStaff } from '../context/StaffContext'
 import { useLocations } from '../hooks/useLocations'
 import { ChevronLeft, RefreshCw, CheckCircle, XCircle } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
@@ -36,6 +37,7 @@ function dayCount(start: string, end: string): number {
 
 export default function ManagementLeavePage() {
   const { accountId } = useAuth()
+  const { staff } = useStaff()
   const { locations } = useLocations(accountId)
   const navigate = useNavigate()
 
@@ -56,8 +58,20 @@ export default function ManagementLeavePage() {
 
   useEffect(() => { load() }, [accountId])
 
-  // Manager identity — use display name or email
+    // Manager identity resolution — priority order:
+  //  1. staff?.name from StaffContext (PIN-verified, account-bound, role-checked,
+  //     stored in sessionStorage by StaffPinPage — not editable by the user).
+  //     Available when the manager used the POS PIN flow before accessing management.
+  //  2. Firebase Auth currentUser.displayName (the owner's Firebase profile name).
+  //  3. Firebase Auth currentUser.email (falls back to the shared business email;
+  //     used when management is accessed directly without a PIN session).
+  //  4. 'Manager' — final fallback when no identity is available.
+  //
+  // This never uses user-entered text, localStorage, or cross-account data.
+  // The staff object is loaded from accounts/{accountId}/staff and verified by pinHash;
+  // it cannot be faked by an unauthenticated or wrong-account session.
   function getManagerName(): string {
+    if (staff?.name) return staff.name  // individual, PIN-verified
     const user = getAuth().currentUser
     return user?.displayName || user?.email || 'Manager'
   }
@@ -66,9 +80,13 @@ export default function ManagementLeavePage() {
     if (!accountId) return
     setActioningId(req.id)
     try {
+      const managerName = getManagerName()
       await updateDoc(doc(db, 'accounts', accountId, 'leaveRequests', req.id), {
         status: action,
-        actionBy: getManagerName(),
+        actionBy: managerName,
+        // actionById: persists the staff Firestore ID when available, for future cross-reference.
+        // Not written when staff is null (direct-access session) to avoid nullifying the field.
+        ...(staff?.id ? { actionById: staff.id } : {}),
         actionAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       })
@@ -354,9 +372,10 @@ export default function ManagementLeavePage() {
                 </div>
 
                 {/* Who actioned */}
-                {req.actionBy && req.status !== 'pending' && (
+                {req.status !== 'pending' && (
                   <p className="text-xs text-gray-400 mb-3">
-                    {req.status === 'approved' ? '✅ Approved' : '❌ Denied'} by {req.actionBy}
+                    {req.status === 'approved' ? '✅ Approved' : '❌ Denied'} by{' '}
+                    {req.actionBy || <span className="italic">person not recorded</span>}
                   </p>
                 )}
 
