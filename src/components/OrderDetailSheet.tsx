@@ -53,6 +53,10 @@ interface OrderDoc {
   discountApplied?: number
   locationId?: string
   pieceCount?: number
+  billedToPartnerId?: string
+  billedToPartnerName?: string
+  partnerAmountOwed?: number
+  partnerInvoiceId?: string | null
   garmentStatuses?: Record<string, string>
   shopType?: string
   conveyorSlotNumber?: string          // legacy single slot
@@ -518,9 +522,12 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
         subtotal,
         discount: (order.discountApplied ?? 0) > 0 ? order.discountApplied : undefined,
         total: order.orderAmount,
-        paidAmount: overrides.paidAmount ?? order.paidAmount,
-        stillDue: overrides.stillDue ?? order.stillDueAmount,
-        paymentMethod: overrides.paymentMethod ?? order.paymentMethod ?? '',
+        // Partner-billed orders: always $0 due from customer, show payer not Paid.
+        // billedToPartner triggers the BILLED TO block in buildReceipt.ts.
+        paidAmount: order.billedToPartnerId ? 0 : (overrides.paidAmount ?? order.paidAmount),
+        stillDue: order.billedToPartnerId ? 0 : (overrides.stillDue ?? order.stillDueAmount),
+        paymentMethod: order.billedToPartnerId ? 'Partner Account' : (overrides.paymentMethod ?? order.paymentMethod ?? ''),
+        billedToPartner: order.billedToPartnerId ? (order.billedToPartnerName ?? 'Partner') : undefined,
         orderNote: order.orderNote || undefined,
         barcode: order.barcode,
         refundAmount: order.refundAmount,
@@ -1062,7 +1069,7 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
                 <Tag size={15} className="inline mr-1.5 -mt-0.5" />Print Labels
               </button>
               <button
-                onClick={!order.isPaid ? () => setShowPaymentPrompt(true) : undefined}
+                onClick={!order.isPaid && !order.billedToPartnerId ? () => setShowPaymentPrompt(true) : undefined}
                 disabled={saving}
                 className={`py-3 rounded-2xl text-white text-sm font-bold transition-colors ${
                   order.refundAmount && order.refundAmount >= order.paidAmount ? 'bg-orange-400' :
@@ -1073,7 +1080,7 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
                   ? '↩ Fully Refunded'
                   : order.refundAmount && order.refundAmount > 0
                   ? `↩ Partial Refund $${order.refundAmount.toFixed(2)}`
-                  : order.isPaid ? '✓ Paid' : `Due $${order.stillDueAmount.toFixed(2)}`}
+                  : order.billedToPartnerId ? `Billed to ${order.billedToPartnerName ?? 'partner'}` : order.isPaid ? '✓ Paid' : `Due $${order.stillDueAmount.toFixed(2)}`}
               </button>
               <button
                 onClick={async () => {
@@ -1115,9 +1122,10 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
                     subtotal,
                     discount: (order.discountApplied ?? 0) > 0 ? order.discountApplied : undefined,
                     total: order.orderAmount,
-                    paidAmount: order.paidAmount,
-                    stillDue: order.stillDueAmount,
-                    paymentMethod: order.paymentMethod ?? '',
+                    paidAmount: order.billedToPartnerId ? 0 : order.paidAmount,
+                    stillDue: order.billedToPartnerId ? 0 : order.stillDueAmount,
+                    paymentMethod: order.billedToPartnerId ? 'Partner Account' : (order.paymentMethod ?? ''),
+                    billedToPartner: order.billedToPartnerId ? (order.billedToPartnerName ?? 'Partner') : undefined,
                     orderNote: order.orderNote ?? undefined,
                     barcode: order.barcode,
                     refundAmount: order.refundAmount,

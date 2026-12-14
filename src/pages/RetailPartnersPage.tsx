@@ -38,6 +38,13 @@ export interface RetailPartner {
   nextFollowUpDate?: string // YYYY-MM-DD
   createdAt?: { seconds: number }
   updatedAt?: { seconds: number }
+  // Billing extension
+  monthlyBillingEnabled?: boolean
+  shoppingCentre?: string        // e.g. 'Chatswood Chase'
+  usualShopId?: string           // preferred Sew Smart shop ID
+  billingContactPerson?: string
+  billingContactEmail?: string
+  billingAddress?: string
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────

@@ -68,6 +68,7 @@ export interface ReceiptData {
   originalPickupDate?: string
   refundAmount?: number
   refundReason?: string
+  billedToPartner?: string   // partner name when order is billed to a partner account
 }
 
 export function buildReceipt(d: ReceiptData): string {
@@ -150,7 +151,14 @@ export function buildReceipt(d: ReceiptData): string {
     p(center('*** PAID ***') + LF)
   }
 
-  p(center(`Payment method: ${d.paymentMethod}`) + LF)
+  if (d.billedToPartner) {
+    p(divider() + LF)
+    p(center(`BILLED TO: ${d.billedToPartner}`) + LF)
+    p(center('$0.00 due from customer') + LF)
+    p(divider() + LF)
+  } else {
+    p(center(`Payment method: ${d.paymentMethod}`) + LF)
+  }
   p(divider() + LF)
   p(center('Thank you!') + LF)
 
