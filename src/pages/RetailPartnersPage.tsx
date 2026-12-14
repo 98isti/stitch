@@ -40,6 +40,7 @@ export interface RetailPartner {
   updatedAt?: { seconds: number }
   // Billing extension
   monthlyBillingEnabled?: boolean
+  billingOnly?: boolean         // true = managed in Partner Billing, excluded from Retail Partnerships
   shoppingCentre?: string        // e.g. 'Chatswood Chase'
   usualShopId?: string           // preferred Sew Smart shop ID
   billingContactPerson?: string
@@ -483,7 +484,9 @@ export default function RetailPartnersPage() {
       orderBy('name')
     )
     const unsub = onSnapshot(q, snap => {
-      setPartners(snap.docs.map(d => ({ id: d.id, ...d.data() } as RetailPartner)))
+      // Exclude billingOnly partners: they appear in Partner Billing, not Retail Partnerships.
+      // Legacy partners (no billingOnly flag) and dual-purpose (monthlyBillingEnabled without billingOnly) remain.
+      setPartners(snap.docs.map(d => ({ id: d.id, ...d.data() } as RetailPartner)).filter(p => !p.billingOnly))
       setLoading(false)
     }, () => {
       setError(true)
