@@ -34,16 +34,17 @@ export default function ManagementMorePage() {
         { label: 'Team Performance',    icon: TrendingUp,    path: '/mgmt-team-performance' },
         { label: 'Labour %',            icon: ClipboardList, path: '/mgmt-labour' },
         { label: 'Daily Sales',         icon: BarChart3,     path: '/mgmt-daily-sales' },
-        ...(accountId === SEW_SMART_ACCOUNT_ID
-          ? [
-              { label: 'Retail Partnerships', icon: Handshake, path: '/mgmt-retail-partners' },
-              { label: 'Partner Billing',      icon: Receipt,   path: '/mgmt-partner-billing' },
-            ]
-          : []),
         { label: 'Customers',           icon: UserCircle,   path: '/customers' },
         { label: 'Vouchers',            icon: Ticket,       path: '/vouchers' },
       ],
     },
+    ...(accountId === SEW_SMART_ACCOUNT_ID ? [{
+      title: 'Partners',
+      items: [
+        { label: 'Retail Partnerships', icon: Handshake, path: '/mgmt-retail-partners' },
+        { label: 'Partner Billing',     icon: Receipt,   path: '/mgmt-partner-billing' },
+      ],
+    }] : []),
     {
       title: 'Team',
       items: [

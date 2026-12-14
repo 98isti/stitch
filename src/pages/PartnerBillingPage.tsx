@@ -532,19 +532,7 @@ export default function PartnerBillingPage() {
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto">
-        {/* Month picker — always visible regardless of job count.
-           Must be at top level so it's reachable when current month has zero orders. */}
-        <div className="px-4 py-3 bg-white border-b border-gray-100 flex items-center gap-3">
-          <label className="text-xs font-semibold text-gray-500 whitespace-nowrap">Billing month</label>
-          <input
-            type="month"
-            value={selectedMonth}
-            onChange={e => setSelectedMonth(e.target.value)}
-            className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-sm focus:outline-none focus:border-indigo-400"
-          />
-        </div>
-
-      {loading ? (
+        {loading ? (
           <div className="flex justify-center py-16"><div className="w-6 h-6 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" /></div>
         ) : billingPartners.length === 0 ? (
           <div className="text-center py-16 text-gray-400 px-6">
@@ -585,7 +573,16 @@ export default function PartnerBillingPage() {
 
                   {expanded === group.partnerId && (
                     <div className="border-t border-gray-100">
-                      {/* Uninvoiced jobs */}
+                      {/* Month picker inside the partner card */}
+                      <div className="px-4 pt-3 pb-2 flex items-center gap-2 border-b border-gray-50">
+                        <label className="text-xs font-semibold text-gray-500 whitespace-nowrap">Billing month</label>
+                        <input
+                          type="month" value={selectedMonth}
+                          onChange={e => setSelectedMonth(e.target.value)}
+                          className="flex-1 border border-gray-200 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-indigo-400"
+                        />
+                      </div>
+                      {/* Uninvoiced jobs for selected month */}
                       {group.uninvoiced.length > 0 && (
                         <div className="p-4">
                           <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Uninvoiced Jobs</p>
@@ -607,6 +604,11 @@ export default function PartnerBillingPage() {
                                 {creating === group.partnerId ? 'Creating…' : `Create ${selectedMonth ? selectedMonth : ''} Invoice`}
                               </button>
                             </div>
+                        </div>
+                      )}
+                      {group.uninvoiced.length === 0 && selectedMonth && (
+                        <div className="px-4 py-3 text-xs text-gray-400 italic">
+                          No jobs for {selectedMonth} · select another month or submit a POS order first
                         </div>
                       )}
 
