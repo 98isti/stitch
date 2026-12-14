@@ -13,12 +13,12 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  collection, query, where, getDocs, updateDoc, doc, getDoc,
+  collection, query, where, getDocs, updateDoc, addDoc, doc, getDoc,
   serverTimestamp, runTransaction,
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'
 import { useAuth } from '../context/AuthContext'
-import { ChevronLeft, FileText, CheckCircle, Download } from 'lucide-react'
+import { ChevronLeft, CheckCircle, Download, Plus, X, Building2 } from 'lucide-react'
 import { generatePartnerInvoicePdf, downloadInvoicePdf, type InvoiceLineItem } from '../utils/partnerInvoicePdf'
 
 interface BilledOrder {
@@ -57,6 +57,20 @@ interface Invoice {
   paidAt: { seconds: number } | null
 }
 
+// A billing-enabled retailPartner profile (source of truth for who appears in billing page)
+interface BillingPartner {
+  id: string
+  name: string
+  locationId: string
+  locationName: string
+  shoppingCentre?: string
+  billingAddress?: string
+  billingContactEmail?: string
+  monthlyBillingEnabled: boolean
+  billingOnly?: boolean
+  referralCode?: string
+}
+
 // ── Shared billing eligibility helpers ───────────────────────────────────────
 // Convert a Firestore timestamp (seconds since epoch) to 'YYYY-MM' in Sydney time.
 // Uses Intl.DateTimeFormat so DST is handled correctly by the JS engine:
@@ -91,9 +105,23 @@ function fmtDate(ts: { seconds: number } | null): string {
 export default function PartnerBillingPage() {
   const { accountId } = useAuth()
   const navigate = useNavigate()
-  // Raw orders (all partner-billed, all months) — month filtering done reactively in useMemo
+  // Source of truth: billing-enabled partner profiles
+  const [billingPartners, setBillingPartners] = useState<BillingPartner[]>([])
+  // Raw orders (all partner-billed, all months) — joined to partners reactively
   const [allOrders, setAllOrders] = useState<BilledOrder[]>([])
   const [invoices, setInvoices] = useState<Invoice[]>([])
+  // Add/Edit billing account inline
+  const [showAddEdit, setShowAddEdit] = useState(false)
+  const [editingPartner, setEditingPartner] = useState<BillingPartner | null>(null)
+  const [editName, setEditName] = useState('')
+  const [editCentre, setEditCentre] = useState('')
+  const [editAddress, setEditAddress] = useState('')
+  const [editEmail, setEditEmail] = useState('')
+  const [editLocationId, setEditLocationId] = useState('')
+  const [editSaving, setEditSaving] = useState(false)
+  const [editError, setEditError] = useState('')
+  // Locations list for the shop picker in Add/Edit
+  const [locationsList, setLocationsList] = useState<{id:string; name:string}[]>([])
   const [loading, setLoading] = useState(true)
   const [creating, setCreating] = useState<string | null>(null) // partnerId being invoiced
   const [expanded, setExpanded] = useState<string | null>(null)
@@ -106,28 +134,21 @@ export default function PartnerBillingPage() {
     const sydney = new Date(now.getTime() + sydneyOffset)
     return `${sydney.getUTCFullYear()}-${String(sydney.getUTCMonth() + 1).padStart(2, '0')}`
   })
-  // Derive per-partner group for the selected month reactively — no stale cache
+  // Groups: source of truth = billingPartners profiles (not orders).
+  // Every billing-enabled partner appears even at zero orders.
+  // Orders and invoices are joined by partnerId.
+  // Historical invoices remain visible even if the partner has no current-month orders.
   const groups = useMemo<PartnerGroup[]>(() => {
-    const map = new Map<string, PartnerGroup>()
-    for (const o of allOrders) {
-      if (!o.billedToPartnerId) continue
-      if (!map.has(o.billedToPartnerId)) {
-        map.set(o.billedToPartnerId, {
-          partnerId: o.billedToPartnerId,
-          partnerName: o.billedToPartnerName,
-          uninvoiced: [],
-          invoiced: [],
-        })
-      }
-      const g = map.get(o.billedToPartnerId)!
-      if (o.partnerInvoiceId) {
-        g.invoiced.push(o)
-      } else if (isOrderEligibleForMonth(o, selectedMonth)) {
-        g.uninvoiced.push(o)
-      }
-    }
-    return Array.from(map.values()).sort((a, b) => a.partnerName.localeCompare(b.partnerName))
-  }, [allOrders, selectedMonth])
+    return billingPartners.map(partner => {
+      const uninvoiced = allOrders.filter(o =>
+        o.billedToPartnerId === partner.id && isOrderEligibleForMonth(o, selectedMonth)
+      )
+      const invoiced = allOrders.filter(o =>
+        o.billedToPartnerId === partner.id && !!o.partnerInvoiceId
+      )
+      return { partnerId: partner.id, partnerName: partner.name, uninvoiced, invoiced }
+    }).sort((a, b) => a.partnerName.localeCompare(b.partnerName))
+  }, [billingPartners, allOrders, selectedMonth])
 
   useEffect(() => {
     if (!accountId) return
@@ -138,14 +159,25 @@ export default function PartnerBillingPage() {
     if (!accountId) return
     setLoading(true)
     try {
-      // Load all partner-billed orders
+      // 1. Billing-enabled partner profiles (source of truth)
+      const partnersSnap = await getDocs(query(
+        collection(db, 'accounts', accountId, 'retailPartners'),
+        where('monthlyBillingEnabled', '==', true),
+      ))
+      setBillingPartners(partnersSnap.docs.map(d => ({ id: d.id, ...d.data() } as BillingPartner)))
+
+      // 2. Locations for Add/Edit shop picker
+      const locsSnap = await getDocs(collection(db, 'accounts', accountId, 'locations'))
+      setLocationsList(locsSnap.docs.map(d => ({ id: d.id, name: (d.data() as any).name })).sort((a,b)=>a.name.localeCompare(b.name)))
+
+      // 3. All partner-billed orders (joined reactively)
       const ordersSnap = await getDocs(query(
         collection(db, 'accounts', accountId, 'orders'),
         where('billedToPartnerId', '!=', null),
       ))
       setAllOrders(ordersSnap.docs.map(d => ({ id: d.id, ...d.data() } as BilledOrder)))
 
-      // Load existing invoices
+      // 4. Invoice history
       const invSnap = await getDocs(collection(db, 'accounts', accountId, 'partnerInvoices'))
       setInvoices(invSnap.docs.map(d => ({ id: d.id, ...d.data() } as Invoice)))
     } catch (e) {
@@ -380,6 +412,63 @@ export default function PartnerBillingPage() {
     setCreating(null)
   }
 
+
+  /** Save a new or updated billing-enabled partner account.
+   * Duplicate check by name. Preserves existing ID, referral code, referral history.
+   * Never adds billingOnly=false (preserves existing flag). */
+  async function handleSaveBillingAccount() {
+    if (!accountId || !editName.trim()) { setEditError('Name is required'); return }
+    setEditSaving(true); setEditError('')
+    try {
+      const loc = locationsList.find(l => l.id === editLocationId)
+      if (editingPartner) {
+        // Edit existing: preserve ID, referral code, referral history
+        await updateDoc(doc(db, `accounts/${accountId}/retailPartners`, editingPartner.id), {
+          name:                 editName.trim(),
+          shoppingCentre:       editCentre.trim() || null,
+          billingAddress:       editAddress.trim() || null,
+          billingContactEmail:  editEmail.trim() || null,
+          ...(loc ? { locationId: loc.id, locationName: loc.name } : {}),
+          monthlyBillingEnabled: true,
+          updatedAt:            serverTimestamp(),
+        })
+      } else {
+        // New: check for duplicate name
+        const dup = billingPartners.find(p => p.name.toLowerCase() === editName.trim().toLowerCase())
+        if (dup) { setEditError(`"${dup.name}" already exists. Edit it instead.`); return }
+        const refCode = editName.trim().toUpperCase().replace(/\s+/g, '-').slice(0, 12)
+        await addDoc(collection(db, `accounts/${accountId}/retailPartners`), {
+          name:                 editName.trim(),
+          shoppingCentre:       editCentre.trim() || null,
+          billingAddress:       editAddress.trim() || null,
+          billingContactEmail:  editEmail.trim() || null,
+          locationId:           editLocationId || '',
+          locationName:         loc?.name || '',
+          monthlyBillingEnabled: true,
+          billingOnly:          true,
+          referralCode:         refCode,
+          status:               'Active',
+          createdAt:            serverTimestamp(),
+          updatedAt:            serverTimestamp(),
+        })
+      }
+      setShowAddEdit(false); setEditingPartner(null)
+      await loadData()
+    } catch (e) { console.error(e); setEditError('Save failed. Please try again.') }
+    setEditSaving(false)
+  }
+
+  function openAddEdit(partner?: BillingPartner) {
+    setEditingPartner(partner ?? null)
+    setEditName(partner?.name ?? '')
+    setEditCentre(partner?.shoppingCentre ?? '')
+    setEditAddress(partner?.billingAddress ?? '')
+    setEditEmail(partner?.billingContactEmail ?? '')
+    setEditLocationId(partner?.locationId ?? '')
+    setEditError('')
+    setShowAddEdit(true)
+  }
+
   async function handleDownloadPdf(inv: Invoice) {
     if (!accountId) return
     setDownloadingId(inv.id)
@@ -437,6 +526,9 @@ export default function PartnerBillingPage() {
       <div className="bg-white border-b border-gray-200 px-4 py-3 flex items-center gap-3 shrink-0">
         <button onClick={() => navigate(-1)} className="p-1 text-gray-500"><ChevronLeft size={20} /></button>
         <h1 className="flex-1 font-bold text-gray-900">Partner Billing</h1>
+        <button onClick={() => openAddEdit()} className="text-navy text-sm font-semibold flex items-center gap-1 hover:bg-navy/5 px-2 py-1.5 rounded-lg">
+          <Plus size={15} /> Add
+        </button>
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto">
@@ -454,11 +546,14 @@ export default function PartnerBillingPage() {
 
       {loading ? (
           <div className="flex justify-center py-16"><div className="w-6 h-6 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" /></div>
-        ) : groups.length === 0 ? (
-          <div className="text-center py-16 text-gray-400">
-            <FileText size={40} className="mx-auto mb-3 text-gray-300" />
-            <p className="font-medium">No partner-billed orders yet</p>
-            <p className="text-sm mt-1">Use "Bill to partner" at POS to create partner orders</p>
+        ) : billingPartners.length === 0 ? (
+          <div className="text-center py-16 text-gray-400 px-6">
+            <Building2 size={40} className="mx-auto mb-3 text-gray-300" />
+            <p className="font-medium">No billing accounts yet</p>
+            <p className="text-sm mt-1 mb-4">Add billing partners here; they also appear in the POS "Bill to partner" picker.</p>
+            <button onClick={() => openAddEdit()} className="bg-indigo-600 text-white px-5 py-2.5 rounded-xl text-sm font-semibold">
+              + Add Billing Account
+            </button>
           </div>
         ) : (
           <div className="p-4 space-y-4">
@@ -472,13 +567,19 @@ export default function PartnerBillingPage() {
                     <div>
                       <p className="font-bold text-gray-900">{group.partnerName}</p>
                       <p className="text-xs text-gray-400 mt-0.5">
-                        {group.uninvoiced.length} uninvoiced · {group.invoiced.length} invoiced
+                        {group.uninvoiced.length === 0 && group.invoiced.length === 0
+                          ? 'No orders this month'
+                          : `${group.uninvoiced.length} uninvoiced · ${group.invoiced.length} invoiced`}
                       </p>
                     </div>
-                    <div className="text-right">
+                    <div className="flex flex-col items-end gap-1">
                       {uninvoicedTotal > 0 && (
                         <p className="text-sm font-bold text-indigo-600">${uninvoicedTotal.toFixed(2)} owed</p>
                       )}
+                      <button onClick={e => { e.stopPropagation(); openAddEdit(billingPartners.find(p => p.id === group.partnerId)) }}
+                        className="text-xs text-gray-400 hover:text-gray-600 px-1.5 py-0.5 rounded">
+                        Edit
+                      </button>
                     </div>
                   </div>
 
@@ -548,6 +649,64 @@ export default function PartnerBillingPage() {
           </div>
         )}
       </div>
+
+      {/* Add / Edit Billing Account sheet */}
+      {showAddEdit && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center" onClick={() => setShowAddEdit(false)}>
+          <div className="absolute inset-0 bg-black/30" />
+          <div className="relative z-10 bg-white rounded-t-3xl w-full max-w-sm pb-10 pt-4 shadow-2xl"
+            onClick={e => e.stopPropagation()}>
+            <div className="w-10 h-1 bg-gray-200 rounded-full mx-auto mb-4" />
+            <div className="flex items-center justify-between px-4 mb-4">
+              <h3 className="font-bold text-gray-900">{editingPartner ? 'Edit Billing Account' : 'Add Billing Account'}</h3>
+              <button onClick={() => setShowAddEdit(false)} className="p-1 text-gray-400"><X size={18} /></button>
+            </div>
+            <div className="px-4 space-y-3 max-h-96 overflow-y-auto pb-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-500 mb-1">Account name *</label>
+                <input value={editName} onChange={e => setEditName(e.target.value)}
+                  placeholder="e.g. MaxMara"
+                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-500 mb-1">Shopping centre</label>
+                <input value={editCentre} onChange={e => setEditCentre(e.target.value)}
+                  placeholder="e.g. Westfield Sydney"
+                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-500 mb-1">Billing address</label>
+                <input value={editAddress} onChange={e => setEditAddress(e.target.value)}
+                  placeholder="Cnr Pitt St Mall & Market St, Sydney NSW 2000"
+                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-500 mb-1">Billing email</label>
+                <input type="email" value={editEmail} onChange={e => setEditEmail(e.target.value)}
+                  placeholder="accounts@partner.com (optional)"
+                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-500 mb-1">Sew Smart shop</label>
+                <select value={editLocationId} onChange={e => setEditLocationId(e.target.value)}
+                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200">
+                  <option value="">Select shop…</option>
+                  {locationsList.map(l => (
+                    <option key={l.id} value={l.id}>{l.name}</option>
+                  ))}
+                </select>
+              </div>
+              {editError && <p className="text-xs text-red-500">{editError}</p>}
+            </div>
+            <div className="px-4 mt-3">
+              <button onClick={handleSaveBillingAccount} disabled={editSaving || !editName.trim()}
+                className="w-full bg-indigo-600 text-white rounded-xl py-3 text-sm font-semibold disabled:opacity-50">
+                {editSaving ? 'Saving…' : editingPartner ? 'Save Changes' : 'Add Account'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
