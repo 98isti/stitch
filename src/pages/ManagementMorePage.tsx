@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthContext'
 import {
   Users, Settings, Calendar, UserCircle, Package, ClipboardList,
   Ticket, CreditCard, LogOut, RefreshCw, TrendingUp, CalendarDays, UmbrellaOff,
-  DollarSign, BarChart3, Handshake
+  DollarSign, BarChart3, Handshake, Receipt
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
@@ -35,7 +35,10 @@ export default function ManagementMorePage() {
         { label: 'Labour %',            icon: ClipboardList, path: '/mgmt-labour' },
         { label: 'Daily Sales',         icon: BarChart3,     path: '/mgmt-daily-sales' },
         ...(accountId === SEW_SMART_ACCOUNT_ID
-          ? [{ label: 'Retail Partnerships', icon: Handshake, path: '/mgmt-retail-partners' }]
+          ? [
+              { label: 'Retail Partnerships', icon: Handshake, path: '/mgmt-retail-partners' },
+              { label: 'Partner Billing',      icon: Receipt,   path: '/mgmt-partner-billing' },
+            ]
           : []),
         { label: 'Customers',           icon: UserCircle,   path: '/customers' },
         { label: 'Vouchers',            icon: Ticket,       path: '/vouchers' },
