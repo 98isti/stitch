@@ -187,10 +187,18 @@ export default function PartnerBillingPage() {
       // the transaction retries and finds 0 eligible orders.
       const eligibleIds = group.uninvoiced.map(o => o.id)
 
-      // Invoice number uses an atomic counter to guarantee uniqueness
-      // across concurrent creates (different partners, same partner second batch, etc.)
+      // Pre-allocate a stable invoice doc ID (UUID) before the transaction.
+      // This lets us write PDF bytes and invoice metadata atomically together
+      // in a single Firestore transaction.
+      const preAllocatedInvId = crypto.randomUUID()
+      const invRef        = doc(db, 'accounts', accountId, 'partnerInvoices', preAllocatedInvId)
+      const pdfBytesRef   = doc(db, 'accounts', accountId, 'partnerInvoicePdfs', preAllocatedInvId)
       const invoiceCounterRef = doc(db, 'accounts', accountId, 'counters', 'partnerInvoices')
 
+      // APPROACH: generate PDF AFTER all tx.get() reads, BEFORE any tx.set() writes.
+      // Firestore transactions allow awaiting async ops between reads and writes.
+      // PDF generation is inserted between the last read and first write, keeping
+      // everything atomic. If PDF fails, transaction aborts, no jobs claimed.
       await runTransaction(db, async (tx) => {
         // Re-read each order inside transaction to detect concurrent claims
         const orderDocs = await Promise.all(
@@ -272,15 +280,13 @@ export default function PartnerBillingPage() {
           throw new Error('RECONCILIATION_ERROR:' + reconciliationErrors.join(' | '))
         }
 
-        const invRef = doc(collection(db, 'accounts', accountId, 'partnerInvoices'))
         const invoiceTotal = Math.round(lineSnapshots.reduce((s,l) => s + l.lineTotalIncGST, 0) * 100) / 100
-        // pdfSnapshot contains everything needed to reproduce the PDF exactly.
-        // On re-download: read ONLY pdfSnapshot — never live settings or order data.
+        // Build the immutable pdfSnapshot — all params needed to render the PDF.
         const pdfSnapshot = {
           invoiceNumber:        atomicInvNumber,
           billingPeriod:        selectedMonth,
           issueDate:            today,
-          dueDate,              // from settings.paymentTermsDays at time of creation
+          dueDate,
           senderName:           settings.senderName,
           senderABN:            settings.abn ?? '',
           senderAddress:        settings.address ?? '',
@@ -292,6 +298,38 @@ export default function PartnerBillingPage() {
           totalIncGST:          invoiceTotal,
         }
 
+        // ── PDF generation: happens AFTER all tx.get() reads, BEFORE any tx.set() writes ──
+        // Firestore requires reads before writes in a transaction; PDF is generated here
+        // (between last read and first write) so it's part of the same atomic unit.
+        // If PDF generation fails (throws): transaction aborts, no jobs claimed.
+        let pdfBytes: Uint8Array
+        try {
+          pdfBytes = await generatePartnerInvoicePdf({
+            invoiceNumber:       pdfSnapshot.invoiceNumber,
+            billingPeriod:       pdfSnapshot.billingPeriod,
+            issueDate:           pdfSnapshot.issueDate,
+            dueDate:             pdfSnapshot.dueDate,
+            senderName:          pdfSnapshot.senderName,
+            senderABN:           pdfSnapshot.senderABN,
+            senderAddress:       pdfSnapshot.senderAddress,
+            senderEmail:         pdfSnapshot.senderEmail,
+            paymentInstructions: pdfSnapshot.paymentInstructions,
+            partnerName:         pdfSnapshot.partnerName,
+            partnerAddress:      pdfSnapshot.partnerAddress,
+            items:               lineSnapshots,
+          })
+        } catch (pdfErr) {
+          throw new Error('PDF_GENERATION_FAILED: ' + (pdfErr as any)?.message)
+        }
+
+        // Size check: Firestore document limit is 1MB; PDF bytes stored as base64 (33% overhead)
+        const pdfBase64 = btoa(String.fromCharCode(...new Uint8Array(pdfBytes)))
+        const estimatedSizeBytes = pdfBase64.length
+        if (estimatedSizeBytes > 800_000) {
+          throw new Error(`PDF_TOO_LARGE: ${estimatedSizeBytes} bytes base64. Invoice has too many line items.`)
+        }
+
+        // ── Atomic writes: invoice + PDF bytes + order claims ──
         tx.set(invRef, {
           invoiceNumber:   atomicInvNumber,
           sequence:        nextSeq,
@@ -308,13 +346,24 @@ export default function PartnerBillingPage() {
           createdAt:       serverTimestamp(),
           paid:            false,
           paidAt:          null,
-          pdfSnapshot,     // immutable: generate PDF from this, never from live data
+          pdfSnapshot,
+          hasPdf:          true,  // signals original PDF bytes are stored
+        })
+
+        // Store exact PDF bytes atomically with the invoice
+        // pdfBase64 is a private document — not accessible without authentication
+        tx.set(pdfBytesRef, {
+          invoiceId:    preAllocatedInvId,
+          invoiceNumber: atomicInvNumber,
+          pdfBase64,
+          sizeBytes:    pdfBytes.length,
+          createdAt:    serverTimestamp(),
         })
 
         // Mark each claimed order
         for (const o of eligible_orders) {
           tx.update(doc(db, 'accounts', accountId, 'orders', o.id), {
-            partnerInvoiceId: invRef.id,
+            partnerInvoiceId: preAllocatedInvId,
             invoiceNumber:    atomicInvNumber,
           })
         }
@@ -338,35 +387,33 @@ export default function PartnerBillingPage() {
       // Load full invoice doc for immutable line snapshots
       const invDoc = await getDoc(doc(db, 'accounts', accountId, 'partnerInvoices', inv.id))
       const invData = invDoc.data() as any
-      // ⚠️ Read ONLY from pdfSnapshot — zero live settings/orders reads.
-      // The snapshot was written atomically at invoice creation and is immutable.
-      // Changing live settings or orders cannot affect this download.
-      const snap = invData?.pdfSnapshot
-      if (!snap) {
-        alert('This invoice was created before the PDF snapshot feature was added. It cannot be downloaded — the original data is not stored. Re-create a new invoice for the same period if needed.')
+      // Read the EXACT PDF bytes stored atomically at invoice creation.
+      // No renderer is called here. No live settings or order data is read.
+      // If the bytes doc is missing (legacy invoice), show an honest message.
+      if (!invData?.hasPdf) {
+        alert(
+          'Original PDF not available.\n\n' +
+          'This invoice was created before PDF bytes were stored. ' +
+          'The original PDF cannot be reproduced.\n\n' +
+          'The invoice details are retained in the system; use them to manually prepare the PDF if needed.'
+        )
         return
       }
-      if (!snap.senderName || !snap.senderABN) {
-        alert(`Invoice PDF blocked: required sender details are missing from the stored snapshot.\nMissing: ${[!snap.senderName && 'Business name', !snap.senderABN && 'ABN'].filter(Boolean).join(', ')}\n\nThis invoice was created with incomplete billing settings.`)
+      const pdfDoc = await getDoc(doc(db, 'accounts', accountId, 'partnerInvoicePdfs', inv.id))
+      if (!pdfDoc.exists()) {
+        alert('PDF bytes not found for this invoice. The document may have been deleted. Contact support.')
         return
       }
-
-      // Generate from snapshot — deterministic: same snapshot → same bytes every time
-      const bytes = await generatePartnerInvoicePdf({
-        invoiceNumber:        snap.invoiceNumber,
-        billingPeriod:        snap.billingPeriod,
-        issueDate:            snap.issueDate,
-        dueDate:              snap.dueDate,
-        senderName:           snap.senderName,
-        senderABN:            snap.senderABN,
-        senderAddress:        snap.senderAddress,
-        senderEmail:          snap.senderEmail,
-        paymentInstructions:  snap.paymentInstructions,
-        partnerName:          snap.partnerName,
-        partnerAddress:       snap.partnerAddress,
-        items:                snap.lineSnapshots ?? [],
-      })
-      downloadInvoicePdf(bytes, snap.invoiceNumber)
+      const pdfBase64 = pdfDoc.data()?.pdfBase64
+      if (!pdfBase64) {
+        alert('PDF data is missing or corrupted. Contact support.')
+        return
+      }
+      // Decode base64 → Uint8Array → Blob download
+      const binaryStr = atob(pdfBase64)
+      const bytes = new Uint8Array(binaryStr.length)
+      for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i)
+      downloadInvoicePdf(bytes, invData.invoiceNumber ?? inv.invoiceNumber)
     } catch (e) {
       console.error('PDF download error:', e)
     }
