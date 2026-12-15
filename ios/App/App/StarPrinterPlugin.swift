@@ -490,7 +490,7 @@ public class StarPrinterPlugin: CAPPlugin, CAPBridgedPlugin, StarDeviceDiscovery
                     for e in extras {
                         let eName = e["name"] as? String ?? ""
                         let ePrice = e["price"] as? Double ?? 0
-                        p.styleItalic(true).actionPrintText("    + \(eName) $\(fmt(ePrice))\n").styleItalic(false)
+                        p.actionPrintText("    + \(eName) $\(fmt(ePrice))\n")
                     }
                     if !note.isEmpty { p.actionPrintText("  (\(note))\n") }
                     totalQty += qty
@@ -774,7 +774,7 @@ public class StarPrinterPlugin: CAPPlugin, CAPBridgedPlugin, StarDeviceDiscovery
                 for e in extras {
                     let eName  = e["name"]  as? String ?? ""
                     let ePrice = e["price"] as? Double ?? 0
-                    p.styleItalic(true).actionPrintText("\(padRow("    + \(eName)", fmt(ePrice)))\n").styleItalic(false)
+                    p.actionPrintText("\(padRow("    + \(eName)", fmt(ePrice)))\n")
                 }
                 if !note.isEmpty { p.actionPrintText("  (\(note))\n") }
             }
