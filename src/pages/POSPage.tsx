@@ -809,13 +809,15 @@ export default function POSPage() {
           pickupDay: pickupDate?.toLocaleDateString('en-AU', { weekday:'long' }) ?? '',
           pickupDateFull: pickupDate?.toLocaleDateString('en-AU', { day:'numeric', month:'long', year:'numeric' }) ?? '',
           items: items.map(i => ({
+            garmentId: (i as any).garmentId,
             category: i.category, name: i.name,
             qty: i.quantity,
-            unitPrice: i.unitPrice + ((i as any).extras ?? []).reduce((s: number, e: any) => s + e.price, 0) + ((i as any).fabric?.price ?? 0),
+            unitPrice: i.unitPrice + ((i as any).fabric?.price ?? 0),
             note: (i as any).note ?? '',
             extras: (i as any).extras ?? [],
             components: (i as any).components ?? [],
           })),
+          pieceCount: totalPieceCount(items),
           subtotal: total,
           total,
           paidAmount: 0,
@@ -963,6 +965,7 @@ export default function POSPage() {
     orderNumber: string; items: any[]; subtotal: number; total: number;
     discount?: number; voucherCode?: string; voucherDeduction?: number;
     paidAmount: number; stillDue: number; method: string; createdAt: Date; barcode?: string;
+    pieceCount?: number;
   }) {
     if (printer.status !== 'connected' || !printer.thermalPrinter) return
     try {
@@ -986,7 +989,8 @@ export default function POSPage() {
         customerPhone,
         pickupDay: pickupDate?.toLocaleDateString('en-AU', { weekday:'long' }) ?? '',
         pickupDateFull: pickupDate?.toLocaleDateString('en-AU', { day:'numeric', month:'long', year:'numeric' }) ?? '',
-        items: params.items.map((i: any) => ({ category: i.category, name: i.name, qty: i.quantity, unitPrice: i.unitPrice + (i.extras ?? []).reduce((s: number, e: any) => s + e.price, 0) + (i.fabric?.price ?? 0) + (i.stains?.length ?? 0) * 2, note: i.note, extras: i.extras ?? [], components: i.components ?? [] })),
+        items: params.items.map((i: any) => ({ garmentId: i.garmentId, category: i.category, name: i.name, qty: i.quantity, unitPrice: i.unitPrice + (i.fabric?.price ?? 0) + (i.stains?.length ?? 0) * 2, note: i.note, extras: i.extras ?? [], components: i.components ?? [] })),
+        pieceCount: params.pieceCount ?? totalPieceCount(params.items as SaleItem[]),
         subtotal: params.subtotal,
         discount: (params.discount ?? 0) > 0 ? params.discount : undefined,
         voucherCode: params.voucherCode,
@@ -1074,7 +1078,7 @@ export default function POSPage() {
         })
       }
       setSuccess({ orderNumber, total, method })
-      autoPrintReceipt({ orderNumber, items, subtotal: rawTotal, discount: discountAmount > 0 ? discountAmount : undefined, voucherCode: appliedVoucher?.code, voucherDeduction: voucherDeduction > 0 ? voucherDeduction : undefined, total, paidAmount: method !== 'Pay Later' ? total : 0, stillDue: method !== 'Pay Later' ? 0 : total, method, createdAt: new Date(), barcode })
+      autoPrintReceipt({ orderNumber, items, subtotal: rawTotal, discount: discountAmount > 0 ? discountAmount : undefined, voucherCode: appliedVoucher?.code, voucherDeduction: voucherDeduction > 0 ? voucherDeduction : undefined, total, paidAmount: method !== 'Pay Later' ? total : 0, stillDue: method !== 'Pay Later' ? 0 : total, method, createdAt: new Date(), barcode, pieceCount: totalPieceCount(items) })
       clearSale()
     } catch (e) {
       console.error(e)
@@ -1198,7 +1202,7 @@ export default function POSPage() {
         })
       }
       setSuccess({ orderNumber, total: paidAmount, method })
-      autoPrintReceipt({ orderNumber, items, subtotal: rawTotal, discount: discountAmount > 0 ? discountAmount : undefined, voucherCode: appliedVoucher?.code, voucherDeduction: voucherDeduction > 0 ? voucherDeduction : undefined, total, paidAmount, stillDue, method, createdAt: new Date(), barcode })
+      autoPrintReceipt({ orderNumber, items, subtotal: rawTotal, discount: discountAmount > 0 ? discountAmount : undefined, voucherCode: appliedVoucher?.code, voucherDeduction: voucherDeduction > 0 ? voucherDeduction : undefined, total, paidAmount, stillDue, method, createdAt: new Date(), barcode, pieceCount: totalPieceCount(items) })
       clearSale()
     } catch (e) {
       console.error(e)
@@ -1360,6 +1364,7 @@ export default function POSPage() {
           method:           'Voucher',
           createdAt:        new Date(),
           barcode:          savedBarcode,
+          pieceCount:       totalPieceCount(items),
         })
       }
       setSuccess({ orderNumber: orderNumberString, total: 0, method: 'Voucher' })

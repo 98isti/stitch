@@ -29,11 +29,14 @@ function center(text: string): string {
 function fmt(n: number): string { return `$${n.toFixed(2)}` }
 
 export interface ReceiptItem {
+  garmentId?: string          // used to preserve per-garment grouping on the receipt
   category: string
   name: string
   qty: number
-  unitPrice: number
+  unitPrice: number           // base price only — extras shown as sub-lines
   note?: string
+  extras?: { name: string; price: number }[]   // shown as sub-lines under their service
+  components?: string[]       // physical pieces, e.g. ['Jacket', 'Trousers']
 }
 
 export interface ReceiptData {
@@ -52,6 +55,7 @@ export interface ReceiptData {
   pickupDay: string
   pickupDateFull: string
   pickupTime?: string
+  pieceCount?: number         // physical garment count — overrides summing charge-line qty
   items: ReceiptItem[]
   subtotal: number
   discount?: number
@@ -100,19 +104,30 @@ export function buildReceipt(d: ReceiptData): string {
   p(`Pick up time: ${d.pickupTime ?? 'after 4PM'}` + LF)
   p(divider() + LF)
 
-  // Items
-  const groups: Record<string, ReceiptItem[]> = {}
+  // Items — group by garmentId to match the on-screen Order Details layout.
+  // Insertion order is preserved so the printed sequence equals what staff see.
+  const garmentGroups: { garmentId: string; category: string; items: ReceiptItem[] }[] = []
   for (const item of d.items) {
-    const cat = item.category || 'Other'
-    if (!groups[cat]) groups[cat] = []
-    groups[cat].push(item)
+    const gid = item.garmentId ?? ('_cat_' + (item.category || 'Other'))
+    const existing = garmentGroups.find(g => g.garmentId === gid)
+    if (existing) {
+      existing.items.push(item)
+    } else {
+      garmentGroups.push({ garmentId: gid, category: item.category || 'Other', items: [item] })
+    }
   }
-  for (const [cat, items] of Object.entries(groups)) {
-    p(BOLD_ON + cat.toUpperCase() + BOLD_OFF + LF)
-    for (const item of items) {
+  for (const group of garmentGroups) {
+    p(BOLD_ON + group.category.toUpperCase() + BOLD_OFF + LF)
+    for (const item of group.items) {
       const price = fmt(item.unitPrice * item.qty)
       const label = `  ${item.name}${item.qty > 1 ? ` x${item.qty}` : ''}`
       p(row(label, price) + LF)
+      if (item.components?.length) {
+        for (const c of item.components) p(`    \u2514 ${c}`.slice(0, WIDTH) + LF)
+      }
+      if (item.extras?.length) {
+        for (const e of item.extras) p(row(`    + ${e.name}`, fmt(e.price)) + LF)
+      }
       if (item.note) p(`  (${item.note})`.slice(0, WIDTH) + LF)
     }
   }
@@ -136,8 +151,9 @@ export function buildReceipt(d: ReceiptData): string {
   }
   p(divider() + LF)
 
-  // Item count
-  const itemCount = d.items.reduce((s, i) => s + i.qty, 0)
+  // Item count — use stored physical piece count when provided;
+  // fall back to number of garment groups (also the physical count).
+  const itemCount = d.pieceCount ?? garmentGroups.length
   p(`[${itemCount}] item${itemCount !== 1 ? 's' : ''}` + LF)
   p(divider() + LF)
 

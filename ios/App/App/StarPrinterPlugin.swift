@@ -746,16 +746,21 @@ public class StarPrinterPlugin: CAPPlugin, CAPBridgedPlugin, StarDeviceDiscovery
          .styleMagnification(.init(width: 1, height: 1))
          .actionPrintText("----------------------------------------\n")
 
-        // Items
-        var groups: [String: [[String: Any]]] = [:]
+        // Items — group by garmentId, preserving insertion order to match Order Details.
+        // Falls back to category-keyed grouping when garmentId is absent (legacy data).
+        var garmentGroups: [(garmentId: String, category: String, items: [[String: Any]])] = []
         for item in items(d) {
-            let cat = item["category"] as? String ?? "Other"
-            groups[cat, default: []].append(item)
+            let gid = (item["garmentId"] as? String) ?? ("_cat_" + (item["category"] as? String ?? "Other"))
+            if let idx = garmentGroups.firstIndex(where: { $0.garmentId == gid }) {
+                garmentGroups[idx].items.append(item)
+            } else {
+                let cat = item["category"] as? String ?? "Other"
+                garmentGroups.append((garmentId: gid, category: cat, items: [item]))
+            }
         }
-        var totalItems = 0
-        for (cat, catItems) in groups {
-            p.styleBold(true).actionPrintText("\(cat.uppercased())\n").styleBold(false)
-            for item in catItems {
+        for group in garmentGroups {
+            p.styleBold(true).actionPrintText("\(group.category.uppercased())\n").styleBold(false)
+            for item in group.items {
                 let name       = item["name"]       as? String   ?? ""
                 let qty        = item["qty"]        as? Int      ?? 1
                 let price      = item["unitPrice"]  as? Double   ?? 0
@@ -767,12 +772,11 @@ public class StarPrinterPlugin: CAPPlugin, CAPBridgedPlugin, StarDeviceDiscovery
                 p.actionPrintText("\(padRow(label, priceStr))\n")
                 for c in components { p.actionPrintText("    \u{2514} \(c)\n") }
                 for e in extras {
-                    let eName = e["name"] as? String ?? ""
+                    let eName  = e["name"]  as? String ?? ""
                     let ePrice = e["price"] as? Double ?? 0
-                    p.actionPrintText("    + \(eName) $\(fmt(ePrice))\n")
+                    p.actionPrintText("\(padRow("    + \(eName)", fmt(ePrice)))\n")
                 }
                 if !note.isEmpty { p.actionPrintText("  (\(note))\n") }
-                totalItems += qty
             }
         }
 
@@ -809,9 +813,16 @@ public class StarPrinterPlugin: CAPPlugin, CAPBridgedPlugin, StarDeviceDiscovery
              .actionPrintText("\(padRow("Still Due", fmt(due)))\n")
         }
 
-        // Item count
+        // Item count — use stored physical pieceCount when provided;
+        // fall back to number of garment groups (which is also the physical garment count).
+        let pieceCount: Int
+        if let stored = d["pieceCount"] as? Int, stored > 0 {
+            pieceCount = stored
+        } else {
+            pieceCount = garmentGroups.count
+        }
         p.styleBold(true).styleMagnification(.init(width: 2, height: 2))
-         .actionPrintText("\(totalItems) item\(totalItems != 1 ? "s" : "")\n")
+         .actionPrintText("\(pieceCount) item\(pieceCount != 1 ? "s" : "")\n")
          .styleMagnification(.init(width: 1, height: 1)).styleBold(false)
          .actionPrintText("----------------------------------------\n")
 
