@@ -8,6 +8,26 @@ import CancelOrderSheet from './CancelOrderSheet'
 import { usePrinter } from '../context/PrinterContext'
 
 import { db } from '../lib/firebase'
+
+/** Compute physical piece count from a raw stored items array.
+ *  Uses stored pieceCount when available; falls back to garmentId-grouped calculation.
+ */
+function computeReceiptPieceCount(items: any[], storedPieceCount?: number | null): number {
+  if (storedPieceCount != null && storedPieceCount > 0) return storedPieceCount
+  const groups = new Map<string, any[]>()
+  for (const item of items) {
+    const key = item.garmentId ?? item.id ?? '_'
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key)!.push(item)
+  }
+  let total = 0
+  for (const group of groups.values()) {
+    const maxQty  = group.reduce((m: number, i: any) => Math.max(m, i.quantity ?? 1), 0)
+    const maxComp = group.reduce((m: number, i: any) => Math.max(m, i.components?.length ?? 1), 1)
+    total += maxQty * maxComp
+  }
+  return total
+}
 import { withRetry } from '../lib/withRetry'
 import { useStaff } from '../context/StaffContext'
 import { useAccountProfile } from '../hooks/useAccountProfile'
@@ -451,7 +471,8 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
         customerPhone: order.customerPhone ?? '',
         pickupDay: newPickupDateObj.toLocaleDateString('en-AU', { weekday:'long' }),
         pickupDateFull: newPickupDateObj.toLocaleDateString('en-AU', { day:'numeric', month:'long', year:'numeric' }),
-        items: items.map((i: any) => ({ category: i.category, name: i.name, qty: i.quantity, unitPrice: i.unitPrice + (i.extras ?? []).reduce((s: number, e: any) => s + e.price, 0), note: i.note, extras: i.extras ?? [], components: i.components ?? [] })),
+        items: items.map((i: any) => ({ garmentId: i.garmentId, category: i.category, name: i.name, qty: i.quantity, unitPrice: i.unitPrice, note: i.note, extras: i.extras ?? [], components: i.components ?? [] })),
+        pieceCount: computeReceiptPieceCount(items, order.pieceCount),
         subtotal, discount: (order.discountApplied ?? 0) > 0 ? order.discountApplied : undefined,
         total: order.orderAmount, paidAmount: order.paidAmount, stillDue: order.stillDueAmount,
         paymentMethod: order.paymentMethod, orderNote: order.orderNote || undefined,
@@ -518,7 +539,8 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
         customerPhone: order.customerPhone ?? '',
         pickupDay: pickupDateObj ? pickupDateObj.toLocaleDateString('en-AU', { weekday:'long' }) : '',
         pickupDateFull: pickupDateObj ? pickupDateObj.toLocaleDateString('en-AU', { day:'numeric', month:'long', year:'numeric' }) : '',
-        items: items.map((i: any) => ({ category: i.category, name: i.name, qty: i.quantity, unitPrice: i.unitPrice + (i.extras ?? []).reduce((s: number, e: any) => s + e.price, 0), note: i.note, extras: i.extras ?? [], components: i.components ?? [] })),
+        items: items.map((i: any) => ({ garmentId: i.garmentId, category: i.category, name: i.name, qty: i.quantity, unitPrice: i.unitPrice, note: i.note, extras: i.extras ?? [], components: i.components ?? [] })),
+        pieceCount: computeReceiptPieceCount(items, order.pieceCount),
         subtotal,
         discount: (order.discountApplied ?? 0) > 0 ? order.discountApplied : undefined,
         total: order.orderAmount,
@@ -1118,7 +1140,8 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
                     customerPhone: order.customerPhone ?? '',
                     pickupDay: pickupDateObj ? pickupDateObj.toLocaleDateString('en-AU', { weekday:'long' }) : '',
                     pickupDateFull: pickupDateObj ? pickupDateObj.toLocaleDateString('en-AU', { day:'numeric', month:'long', year:'numeric' }) : (order.pickupDate ?? ''),
-                    items: items.map((i: any) => ({ category: i.category, name: i.name, qty: i.quantity, unitPrice: i.unitPrice + (i.extras ?? []).reduce((s: number, e: any) => s + e.price, 0), note: i.note, extras: i.extras ?? [], components: i.components ?? [] })),
+                    items: items.map((i: any) => ({ garmentId: i.garmentId, category: i.category, name: i.name, qty: i.quantity, unitPrice: i.unitPrice, note: i.note, extras: i.extras ?? [], components: i.components ?? [] })),
+                    pieceCount: computeReceiptPieceCount(items, order.pieceCount),
                     subtotal,
                     discount: (order.discountApplied ?? 0) > 0 ? order.discountApplied : undefined,
                     total: order.orderAmount,
