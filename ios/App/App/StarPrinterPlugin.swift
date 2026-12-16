@@ -774,7 +774,7 @@ public class StarPrinterPlugin: CAPPlugin, CAPBridgedPlugin, StarDeviceDiscovery
                 for e in extras {
                     let eName  = e["name"]  as? String ?? ""
                     let ePrice = e["price"] as? Double ?? 0
-                    p.actionPrintText("\(padRow("    + \(eName)", fmt(ePrice)))\n")
+                    p.actionPrintText("\(padRow("    + \(eName)", fmt(ePrice * Double(qty))))\n")
                 }
                 if !note.isEmpty { p.actionPrintText("  (\(note))\n") }
             }

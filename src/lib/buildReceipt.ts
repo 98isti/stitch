@@ -126,7 +126,7 @@ export function buildReceipt(d: ReceiptData): string {
         for (const c of item.components) p(`    \u2514 ${c}`.slice(0, WIDTH) + LF)
       }
       if (item.extras?.length) {
-        for (const e of item.extras) p(row(`    + ${e.name}`, fmt(e.price)) + LF)
+        for (const e of item.extras) p(row(`    + ${e.name}`, fmt(e.price * item.qty)) + LF)
       }
       if (item.note) p(`  (${item.note})`.slice(0, WIDTH) + LF)
     }
