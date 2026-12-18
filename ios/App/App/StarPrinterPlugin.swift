@@ -729,7 +729,11 @@ public class StarPrinterPlugin: CAPPlugin, CAPBridgedPlugin, StarDeviceDiscovery
         if !str(d,"abn").isEmpty             { p.actionPrintText("ABN: \(str(d,"abn"))\n") }
 
         p.actionPrintText("----------------------------------------\n")
-         .actionPrintText("Ordered: \(str(d,"orderDate"))\n\(str(d,"orderTime"))\nServed by: \(str(d,"servedBy"))\n")
+         .actionPrintText(
+             "Ordered: \(str(d,\"orderDate\"))\n\(str(d,\"orderTime\"))\n"
+             + (str(d, "servedBy").isEmpty ? "" : "Served by: \(str(d, \"servedBy\"))\n")
+             + (isRedo && !str(d, "redoTakenBy").isEmpty ? "Redo taken by: \(str(d, \"redoTakenBy\"))\n" : "")
+         )
          .actionPrintText("----------------------------------------\n")
          .styleMagnification(.init(width: 2, height: 2))
          .actionPrintText("Order # \(str(d,"orderNumber"))\n")
