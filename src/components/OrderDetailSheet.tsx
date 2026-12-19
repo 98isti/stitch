@@ -68,6 +68,7 @@ interface OrderDoc {
   servedBy?: string
   barcode?: string
   pickupDate: string
+  redoTakenBy?: string
   redoReason?: string
   redoReceivedDate?: string
   redoPickupDate?: string
@@ -555,10 +556,10 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
         orderDate: createdDate.toLocaleDateString('en-AU', { weekday:'long', day:'numeric', month:'long', year:'numeric' }),
         orderTime: createdDate.toLocaleTimeString('en-AU', { hour:'numeric', minute:'2-digit', hour12:true }),
         servedBy: order.servedBy || '',
-        isRedo: order.status === 'Redo',
-        redoTakenBy: order.status === 'Redo' ? (order.redoTakenBy || '') : undefined,
-        redoReason: order.status === 'Redo' ? (order.redoReason || '') : undefined,
-        originalPickupDate: order.status === 'Redo' ? (order.originalPickupDate || '') : undefined,
+        isRedo: !!(order.redoTakenBy || order.redoReason),
+        redoTakenBy: order.redoTakenBy || undefined,
+        redoReason: order.redoReason || undefined,
+        originalPickupDate: order.redoReason ? (order.originalPickupDate || '') : undefined,
         customerName: order.customerName,
         customerPhone: order.customerPhone ?? '',
         pickupDay: pickupDateObj ? pickupDateObj.toLocaleDateString('en-AU', { weekday:'long' }) : '',
@@ -1160,10 +1161,10 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
                     orderDate: createdDate.toLocaleDateString('en-AU', { weekday:'long', day:'numeric', month:'long', year:'numeric' }),
                     orderTime: createdDate.toLocaleTimeString('en-AU', { hour:'numeric', minute:'2-digit', hour12:true }),
                     servedBy: order.servedBy || '',
-                    isRedo: order.status === 'Redo',
-                    redoTakenBy: order.status === 'Redo' ? (order.redoTakenBy || '') : undefined,
-                    redoReason: order.status === 'Redo' ? (order.redoReason || '') : undefined,
-                    originalPickupDate: order.status === 'Redo' ? (order.originalPickupDate || '') : undefined,
+                    isRedo: !!(order.redoTakenBy || order.redoReason),
+                    redoTakenBy: order.redoTakenBy || undefined,
+                    redoReason: order.redoReason || undefined,
+                    originalPickupDate: order.redoReason ? (order.originalPickupDate || '') : undefined,
                     customerName: order.customerName,
                     customerPhone: order.customerPhone ?? '',
                     pickupDay: pickupDateObj ? pickupDateObj.toLocaleDateString('en-AU', { weekday:'long' }) : '',
