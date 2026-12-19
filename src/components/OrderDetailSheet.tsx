@@ -68,6 +68,7 @@ interface OrderDoc {
   servedBy?: string
   barcode?: string
   pickupDate: string
+  redoTakenBy?: string
   redoReason?: string
   redoReceivedDate?: string
   redoPickupDate?: string
@@ -433,6 +434,7 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
         redoReason: reason,
         redoReceivedDate: today,
         redoPickupDate: newPickupDate,
+        redoTakenBy: staff?.name ?? '',
         // Update pickupDate to the new redo date so all Firestore queries
         // (calendars, today's-due, search) automatically find this order on
         // its actual due date.  The original date is preserved in
@@ -443,7 +445,7 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
         originalPickupDate: order.originalPickupDate ?? order.pickupDate,
         updatedAt: serverTimestamp(),
       })
-      setOrder(o => o ? { ...o, status: 'Redo', redoReason: reason, redoReceivedDate: today, redoPickupDate: newPickupDate, pickupDate: newPickupDate, originalPickupDate: o.originalPickupDate ?? o.pickupDate } : o)
+      setOrder(o => o ? { ...o, status: 'Redo', redoReason: reason, redoReceivedDate: today, redoPickupDate: newPickupDate, redoTakenBy: staff?.name ?? '', pickupDate: newPickupDate, originalPickupDate: o.originalPickupDate ?? o.pickupDate } : o)
 
       // Reprint labels with REDO flag
       await printer.printLabelsForOrder({
@@ -484,7 +486,8 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
         orderNumber: order.orderNumberString,
         orderDate: createdDate.toLocaleDateString('en-AU', { weekday:'long', day:'numeric', month:'long', year:'numeric' }),
         orderTime: createdDate.toLocaleTimeString('en-AU', { hour:'numeric', minute:'2-digit', hour12:true }),
-        servedBy: staff?.name ?? '',
+        servedBy: order.servedBy || '',
+        redoTakenBy: staff?.name ?? '',
         customerName: order.customerName,
         customerPhone: order.customerPhone ?? '',
         pickupDay: newPickupDateObj.toLocaleDateString('en-AU', { weekday:'long' }),
@@ -552,7 +555,11 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
         orderNumber: order.orderNumberString,
         orderDate: createdDate.toLocaleDateString('en-AU', { weekday:'long', day:'numeric', month:'long', year:'numeric' }),
         orderTime: createdDate.toLocaleTimeString('en-AU', { hour:'numeric', minute:'2-digit', hour12:true }),
-        servedBy: staff?.name ?? '',
+        servedBy: order.servedBy || '',
+        isRedo: !!(order.redoTakenBy || order.redoReason),
+        redoTakenBy: order.redoTakenBy || undefined,
+        redoReason: order.redoReason || undefined,
+        originalPickupDate: order.redoReason ? (order.originalPickupDate || '') : undefined,
         customerName: order.customerName,
         customerPhone: order.customerPhone ?? '',
         pickupDay: pickupDateObj ? pickupDateObj.toLocaleDateString('en-AU', { weekday:'long' }) : '',
@@ -1153,7 +1160,11 @@ export default function OrderDetailSheet({ orderId, accountId, onClose, onEdit, 
                     orderNumber: order.orderNumberString,
                     orderDate: createdDate.toLocaleDateString('en-AU', { weekday:'long', day:'numeric', month:'long', year:'numeric' }),
                     orderTime: createdDate.toLocaleTimeString('en-AU', { hour:'numeric', minute:'2-digit', hour12:true }),
-                    servedBy: staff?.name ?? '',
+                    servedBy: order.servedBy || '',
+                    isRedo: !!(order.redoTakenBy || order.redoReason),
+                    redoTakenBy: order.redoTakenBy || undefined,
+                    redoReason: order.redoReason || undefined,
+                    originalPickupDate: order.redoReason ? (order.originalPickupDate || '') : undefined,
                     customerName: order.customerName,
                     customerPhone: order.customerPhone ?? '',
                     pickupDay: pickupDateObj ? pickupDateObj.toLocaleDateString('en-AU', { weekday:'long' }) : '',

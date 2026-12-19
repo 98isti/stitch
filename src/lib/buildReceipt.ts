@@ -68,6 +68,7 @@ export interface ReceiptData {
   barcode?: string
   orderNote?: string
   isRedo?: boolean
+  redoTakenBy?: string
   redoReason?: string
   originalPickupDate?: string
   refundAmount?: number
@@ -89,7 +90,8 @@ export function buildReceipt(d: ReceiptData): string {
   // Date / staff
   p(`Ordered: ${d.orderDate}` + LF)
   p(`${d.orderTime}` + LF)
-  p(`Served by: ${d.servedBy}` + LF)
+  if (d.servedBy) p(`Served by: ${d.servedBy}` + LF)
+  if (d.isRedo && d.redoTakenBy) p(`Redo taken by: ${d.redoTakenBy}` + LF)
   p(divider() + LF)
 
   // Order number

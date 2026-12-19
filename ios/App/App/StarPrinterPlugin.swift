@@ -728,8 +728,16 @@ public class StarPrinterPlugin: CAPPlugin, CAPBridgedPlugin, StarDeviceDiscovery
         if !str(d,"locationPhone").isEmpty   { p.actionPrintText("Phone: \(str(d,"locationPhone"))\n") }
         if !str(d,"abn").isEmpty             { p.actionPrintText("ABN: \(str(d,"abn"))\n") }
 
+        // Compute redo strings before chain — isRedo from d (buildReceipt has no outer isRedo)
+        let svdStr  = str(d, "servedBy")
+        let rtbStr  = str(d, "redoTakenBy")
+        let isRedoLocal = !rtbStr.isEmpty || (d["isRedo"] as? String == "true")
+        let orderedBlock = "Ordered: \(str(d, "orderDate"))\n\(str(d, "orderTime"))\n"
+            + (svdStr.isEmpty ? "" : "Served by: \(svdStr)\n")
+            + (isRedoLocal && !rtbStr.isEmpty ? "Redo taken by: \(rtbStr)\n" : "")
+
         p.actionPrintText("----------------------------------------\n")
-         .actionPrintText("Ordered: \(str(d,"orderDate"))\n\(str(d,"orderTime"))\nServed by: \(str(d,"servedBy"))\n")
+         .actionPrintText(orderedBlock)
          .actionPrintText("----------------------------------------\n")
          .styleMagnification(.init(width: 2, height: 2))
          .actionPrintText("Order # \(str(d,"orderNumber"))\n")
