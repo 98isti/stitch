@@ -196,7 +196,8 @@ export default function ManagementCatalogPage() {
       // Guard: sentinels must never land in itemCategoryName
       itemCategoryName: (selectedCategory && selectedCategory !== '__ungrouped__') ? selectedCategory : '',
       // Guard: neither __all__ nor __ungrouped__ should land in itemSubCategoryName
-      itemSubCategoryName: (effectiveSub && effectiveSub !== '__all__' && effectiveSub !== '__ungrouped__') ? effectiveSub : '',
+      // Guard all UI-only sentinels — never persist to Firestore
+      itemSubCategoryName: (effectiveSub && !['__all__','__none__','__ungrouped__'].includes(effectiveSub)) ? effectiveSub : '',
       itemPrice: '',
     })
     setShowForm(true)
@@ -220,7 +221,9 @@ export default function ManagementCatalogPage() {
       const data = {
         itemName: form.itemName.trim(),
         itemCategoryName: form.itemCategoryName,
-        itemSubCategoryName: form.itemSubCategoryName || null,
+        // Normalize all UI-only sentinels — never persist to Firestore
+        itemSubCategoryName: (form.itemSubCategoryName && !['__all__','__none__','__ungrouped__'].includes(form.itemSubCategoryName))
+          ? form.itemSubCategoryName : null,
         itemPrice: parseFloat(form.itemPrice) || 0,
         ...(selectedLocId ? { locationId: selectedLocId } : {}),
       }
