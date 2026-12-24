@@ -535,9 +535,14 @@ export default function POSPage() {
     (activeLocation as any)?.quickItems ?? []
   // Filter shortcut strip to exclude archived items — cross-reference against live items set
   // Does not modify quickItems or activeLocation; archived shortcuts simply don't render
-  const activeQuickItems = activeShopItems.length > 0
-    ? quickItems.filter(qi => activeShopItems.some(it => it.id === qi.itemId))
-    : quickItems  // fall back to unfiltered when items not yet loaded (avoid flash)
+  // Filter archived shortcuts: use itemsLoading flag to distinguish loading from loaded-empty.
+  // Loading → show unfiltered (safe; avoids blank strip during initial render).
+  // Loaded (even if all items archived → empty activeShopItems) → apply filter.
+  // This prevents the stale fallback that could expose an archived shortcut when
+  // only its item was archived.
+  const activeQuickItems = itemsLoading
+    ? quickItems
+    : quickItems.filter(qi => activeShopItems.some(it => it.id === qi.itemId))
 
   const {
     items, setItems,

@@ -172,9 +172,12 @@ export default function ManagementCatalogPage() {
     return getSubCategories(catName)
   }
 
-  const subCategories = selectedCategory ? getSubCats(selectedCategory) : []
-  const effectiveSub = subCategories.length === 1 ? subCategories[0] : selectedSubcategory
   const categoryItems = selectedCategory ? getItemsCat(selectedCategory) : []
+  const subCategories = selectedCategory ? getSubCats(selectedCategory) : []
+  // Auto-skip subcategory screen only when ALL items have that subcategory.
+  // If any item has no subcategory, show the subcategory selector so they're reachable.
+  const hasUnassignedInCat = categoryItems.some(i => !i.itemSubCategoryName || i.itemSubCategoryName === '')
+  const effectiveSub = (!hasUnassignedInCat && subCategories.length === 1) ? subCategories[0] : selectedSubcategory
   const visibleItems = categoryItems.filter(i =>
     !effectiveSub || effectiveSub === '__all__' || i.itemSubCategoryName === effectiveSub
   )
@@ -190,9 +193,10 @@ export default function ManagementCatalogPage() {
     setEditingItem(null)
     setForm({
       itemName: '',
-      itemCategoryName: selectedCategory ?? '',
-      // Guard: never save '__all__' or '__ungrouped__' sentinel as subcategory value
-      itemSubCategoryName: (effectiveSub && effectiveSub !== '__all__') ? effectiveSub : '',
+      // Guard: sentinels must never land in itemCategoryName
+      itemCategoryName: (selectedCategory && selectedCategory !== '__ungrouped__') ? selectedCategory : '',
+      // Guard: neither __all__ nor __ungrouped__ should land in itemSubCategoryName
+      itemSubCategoryName: (effectiveSub && effectiveSub !== '__all__' && effectiveSub !== '__ungrouped__') ? effectiveSub : '',
       itemPrice: '',
     })
     setShowForm(true)
