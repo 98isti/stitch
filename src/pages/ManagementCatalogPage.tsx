@@ -254,7 +254,9 @@ export default function ManagementCatalogPage() {
 
   function handleBack() {
     if (selectedSubcategory) { setSelectedSubcategory(null); return }
-    if (selectedCategory)    { setSelectedCategory(null);    return }
+    if (selectedCategory !== null) { setSelectedCategory(null); return }
+    // At the shop's category grid: clear selected shop → return to shop list
+    if (selectedLocId) { setSelectedLocId(null); setSelectedCategory(null); setSelectedSubcategory(null); return }
     navigate(-1)
   }
 
@@ -272,7 +274,7 @@ export default function ManagementCatalogPage() {
       <div className="bg-white border-b border-gray-200 px-4 py-3 flex items-center justify-between shrink-0">
         <button onClick={handleBack} className="flex items-center gap-1 text-navy text-sm font-medium min-w-[60px]">
           {selectedCategory || selectedSubcategory ? <ArrowLeft size={18} /> : <ChevronLeft size={18} />}
-          {selectedCategory ? (selectedSubcategory ? selectedCategory : 'Categories') : 'More'}
+          {selectedCategory ? (selectedSubcategory ? selectedCategory : 'Categories') : selectedLocId ? 'Shops' : 'More'}
         </button>
         <h1 className="font-bold text-gray-900 text-sm truncate max-w-[180px]">{headerTitle}</h1>
         <button onClick={openAdd} className="flex items-center gap-1 text-navy text-sm font-medium min-w-[60px] justify-end">
