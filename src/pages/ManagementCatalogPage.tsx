@@ -176,7 +176,8 @@ export default function ManagementCatalogPage() {
     setForm({
       itemName: '',
       itemCategoryName: selectedCategory ?? '',
-      itemSubCategoryName: effectiveSub ?? '',
+      // Guard: never save '__all__' or '__ungrouped__' sentinel as subcategory value
+      itemSubCategoryName: (effectiveSub && effectiveSub !== '__all__') ? effectiveSub : '',
       itemPrice: '',
     })
     setShowForm(true)
