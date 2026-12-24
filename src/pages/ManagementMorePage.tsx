@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthContext'
 import {
   Users, Settings, Calendar, UserCircle, Package, ClipboardList,
   Ticket, CreditCard, LogOut, RefreshCw, TrendingUp, CalendarDays, UmbrellaOff,
-  DollarSign, BarChart3, Handshake, Receipt
+  DollarSign, BarChart3, Handshake, Receipt, Layers
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
@@ -66,6 +66,7 @@ export default function ManagementMorePage() {
     {
       title: 'Catalogue',
       items: [
+        { label: 'Items',           icon: Layers,        path: '/mgmt-catalogue' },
         { label: 'Supply Catalogue', icon: Package,       path: '/mgmt-supply' },
         { label: 'Shop Requests',    icon: ClipboardList, path: '/mgmt-requests' },
       ],
