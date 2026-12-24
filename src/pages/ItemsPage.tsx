@@ -174,7 +174,10 @@ export default function ItemsPage() {
   const catItems = selectedCategory !== null ? getItemsForCategory(selectedCategory) : []
   const subCategories = selectedCategory !== null ? getSubCategories(selectedCategory) : []
   // Skip subcategory screen when only one subcategory exists
-  const effectiveSub = subCategories.length === 1 ? subCategories[0] : selectedSubcategory
+  // Auto-skip subcategory screen only when ALL items have that subcategory.
+  // If any item has no subcategory, show the subcategory selector so they're reachable.
+  const hasUnassignedInCat = catItems.some(i => !i.itemSubCategoryName || i.itemSubCategoryName === '')
+  const effectiveSub = (!hasUnassignedInCat && subCategories.length === 1) ? subCategories[0] : selectedSubcategory
 
   // Items visible at current drill-down level
   // '__all__' sentinel = show all items in category regardless of subcategory
