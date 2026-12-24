@@ -134,6 +134,7 @@ function AppRoutes() {
         <Route path="/mgmt-requests" element={<ShopRequestsPage />} />
         <Route path="/mgmt-retail-partners" element={<RetailPartnersPage />} />
         <Route path="/mgmt-retail-partners/:id" element={<RetailPartnerDetailPage />} />
+        <Route path="/mgmt-catalogue"      element={<ManagementCatalogPage />} />
       </Route>
 
       <Route element={user && onboarded ? <POSLayout /> : <Navigate to="/" />}>
@@ -147,7 +148,6 @@ function AppRoutes() {
         <Route path="/settings"          element={<SettingsPage />} />
         <Route path="/categories"        element={<CategoriesPage />} />
         <Route path="/items"             element={<ItemsPage />} />
-        <Route path="/mgmt-catalogue"      element={<ManagementCatalogPage />} />
         <Route path="/customers"         element={<CustomersPage />} />
         <Route path="/locations"         element={<LocationsPage />} />
         <Route path="/vouchers"          element={<VouchersPage />} />

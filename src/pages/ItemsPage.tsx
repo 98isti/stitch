@@ -200,7 +200,8 @@ export default function ItemsPage() {
       itemName: '',
       itemCategoryName: selectedCategory !== null && selectedCategory !== '__ungrouped__' ? selectedCategory : '',
       // Guard: never use '__all__' or '__ungrouped__' sentinel as subcategory value
-      itemSubCategoryName: (effectiveSub && effectiveSub !== '__all__') ? effectiveSub : '',
+      // Guard all UI-only sentinels — never persist to Firestore
+      itemSubCategoryName: (effectiveSub && !['__all__','__none__','__ungrouped__'].includes(effectiveSub)) ? effectiveSub : '',
       itemPrice: '',
     })
     setShowForm(true)
@@ -225,7 +226,8 @@ export default function ItemsPage() {
         itemName: form.itemName.trim(),
         itemCategoryName: form.itemCategoryName || '',
         // Guard: never save sentinel values as subcategory
-        itemSubCategoryName: (form.itemSubCategoryName && form.itemSubCategoryName !== '__all__' && form.itemSubCategoryName !== '__ungrouped__')
+        // Normalize all UI-only sentinels to null before writing to Firestore
+        itemSubCategoryName: (form.itemSubCategoryName && !['__all__','__none__','__ungrouped__'].includes(form.itemSubCategoryName))
           ? form.itemSubCategoryName
           : null,
         itemPrice: parseFloat(form.itemPrice) || 0,
