@@ -526,13 +526,18 @@ export default function POSPage() {
   const { loading: locsLoading, activeLocation } = useLocations(accountId)
   const locationShopType = activeLocation?.shopType || 'alterations'
   const { categories, loading: catsLoading } = useCategories(accountId, locationShopType, activeLocation?.id)
-  const { loading: itemsLoading, getItemsForCategory, getSubCategories } = useItems(accountId, activeLocation?.id ?? null, locationShopType)
+  const { loading: itemsLoading, getItemsForCategory, getSubCategories, items: activeShopItems } = useItems(accountId, activeLocation?.id ?? null, locationShopType)
   const accountProfile = useAccountProfile(accountId)
   const loading = catsLoading || itemsLoading || locsLoading
 
   // Quick items — loaded from location doc
   const quickItems: { itemId: string; name: string; price: number; category: string; components?: string[] }[] =
     (activeLocation as any)?.quickItems ?? []
+  // Filter shortcut strip to exclude archived items — cross-reference against live items set
+  // Does not modify quickItems or activeLocation; archived shortcuts simply don't render
+  const activeQuickItems = activeShopItems.length > 0
+    ? quickItems.filter(qi => activeShopItems.some(it => it.id === qi.itemId))
+    : quickItems  // fall back to unfiltered when items not yet loaded (avoid flash)
 
   const {
     items, setItems,
@@ -1520,9 +1525,9 @@ export default function POSPage() {
               ) : (
                 <>
                 {/* Quick Items strip */}
-                {quickItems.length > 0 && (
+                {activeQuickItems.length > 0 && (
                   <div className="flex gap-2 overflow-x-auto pb-2 mb-2 scrollbar-hide">
-                    {quickItems.map(qi => (
+                    {activeQuickItems.map(qi => (
                       <button key={qi.itemId}
                         onClick={() => {
                           setItems(prev => [...prev, {

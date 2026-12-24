@@ -144,7 +144,9 @@ export default function ManagementCatalogPage() {
     accountId, selectedLocId
   )
 
-  const { categories } = useCategories(accountId)
+  // Categories scoped to selected shop (same as Home/ItemsPage)
+  const selectedLocShopType = selectedLoc?.shopType || 'alterations'
+  const { categories } = useCategories(accountId, selectedLocShopType, selectedLocId ?? null)
 
   // Add / edit form
   const [showForm, setShowForm] = useState(false)
@@ -157,11 +159,24 @@ export default function ManagementCatalogPage() {
   const [archiving, setArchiving] = useState(false)
 
   // ── derived ────────────────────────────────────────────────────────────────
-  const subCategories = selectedCategory ? getSubCategories(selectedCategory) : []
+  // Local wrappers handle '__ungrouped__' sentinel (items with no/empty category)
+  function getItemsCat(catName: string): PriceItem[] {
+    if (catName === '__ungrouped__') return items.filter(i => !i.itemCategoryName || i.itemCategoryName === '')
+    return getItemsForCategory(catName)
+  }
+  function getSubCats(catName: string): string[] {
+    if (catName === '__ungrouped__') {
+      const subs = getItemsCat('__ungrouped__').map(i => i.itemSubCategoryName).filter((s): s is string => !!s && s !== '')
+      return [...new Set(subs)].sort()
+    }
+    return getSubCategories(catName)
+  }
+
+  const subCategories = selectedCategory ? getSubCats(selectedCategory) : []
   const effectiveSub = subCategories.length === 1 ? subCategories[0] : selectedSubcategory
-  const categoryItems = selectedCategory ? getItemsForCategory(selectedCategory) : []
+  const categoryItems = selectedCategory ? getItemsCat(selectedCategory) : []
   const visibleItems = categoryItems.filter(i =>
-    !effectiveSub || i.itemSubCategoryName === effectiveSub
+    !effectiveSub || effectiveSub === '__all__' || i.itemSubCategoryName === effectiveSub
   )
 
   // Items with no category — always reachable via "(Ungrouped)"
@@ -308,7 +323,7 @@ export default function ManagementCatalogPage() {
 
               {/* Ungrouped items tile */}
               {ungroupedItems.length > 0 && (
-                <button onClick={() => setSelectedCategory('')}
+                <button onClick={() => setSelectedCategory('__ungrouped__')}
                   className="w-full flex items-center justify-between px-4 py-3 bg-white rounded-xl border border-gray-200 hover:border-navy active:scale-[0.98] transition-all mb-4">
                   <span className="text-sm text-gray-600 font-medium">Ungrouped items ({ungroupedItems.length})</span>
                   <ChevronRight size={16} className="text-gray-400" />
