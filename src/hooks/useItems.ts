@@ -12,6 +12,7 @@ export interface PriceItem {
   shopType?: string
   locationId?: string
   components?: string[]  // physical pieces e.g. ["Jacket","Trousers"]
+  isArchived?: boolean   // soft-delete: archived items excluded from new sales
 }
 
 export function useItems(accountId: string | null, locationId?: string | null, shopType?: string) {
@@ -34,6 +35,8 @@ export function useItems(accountId: string | null, locationId?: string | null, s
     withRetry(() => getDocs(q)).then(snap => {
       clearTimeout(timeout)
       let items = snap.docs.map(d => ({ id: d.id, ...d.data() } as PriceItem))
+      // Exclude archived items from new sales — backward-compatible (no isArchived field = active)
+      items = items.filter(i => !i.isArchived)
       if (!locationId && shopType) {
         items = items.filter(i => !i.shopType || i.shopType === shopType)
       }

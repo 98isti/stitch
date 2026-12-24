@@ -30,6 +30,7 @@ import SignInPage from './pages/SignInPage'
 import SettingsPage from './pages/SettingsPage'
 import CategoriesPage from './pages/CategoriesPage'
 import ItemsPage from './pages/ItemsPage'
+import ManagementCatalogPage from './pages/ManagementCatalogPage'
 import CustomersPage from './pages/CustomersPage'
 import LocationsPage from './pages/LocationsPage'
 import VouchersPage from './pages/VouchersPage'
@@ -146,6 +147,7 @@ function AppRoutes() {
         <Route path="/settings"          element={<SettingsPage />} />
         <Route path="/categories"        element={<CategoriesPage />} />
         <Route path="/items"             element={<ItemsPage />} />
+        <Route path="/mgmt-catalogue"      element={<ManagementCatalogPage />} />
         <Route path="/customers"         element={<CustomersPage />} />
         <Route path="/locations"         element={<LocationsPage />} />
         <Route path="/vouchers"          element={<VouchersPage />} />
