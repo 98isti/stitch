@@ -1645,7 +1645,7 @@ export default function POSPage() {
                 )}
                 <button onClick={() => { setShowSaleMenu(false); loadPartners(); setPartnerSearch(''); setShowPartnerPicker(true) }}
                   className="w-full flex items-center gap-2.5 px-4 py-3 hover:bg-gray-50 text-gray-600 text-sm font-medium transition-colors">
-                  🏢 Bill to partner{billedToPartner ? ' ✓' : ''}
+                  🏢 Bill to Retail Partner{billedToPartner ? ' ✓' : ''}
                 </button>
               </div>
             </>
@@ -1687,13 +1687,15 @@ export default function POSPage() {
 
           {/* Partner billing picker */}
           {showPartnerPicker && (
-            <div className="fixed inset-0 z-50 flex items-end justify-center" onClick={() => setShowPartnerPicker(false)}>
-              <div className="absolute inset-0 bg-black/30" />
-              <div className="relative z-10 bg-white rounded-t-3xl w-full max-w-sm pb-10 pt-4 shadow-2xl"
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4" onClick={() => setShowPartnerPicker(false)}>
+              <div className="absolute inset-0 bg-black/40" />
+              <div className="relative z-10 bg-white rounded-2xl w-full max-w-sm shadow-2xl flex flex-col max-h-[80dvh]"
                 onClick={e => e.stopPropagation()}>
-                <div className="w-10 h-1 bg-gray-200 rounded-full mx-auto mb-4" />
-                <h3 className="text-center font-bold text-gray-900 text-base mb-3 px-4">Bill to Partner</h3>
-                <div className="px-4 mb-3">
+                <div className="px-4 py-4 border-b border-gray-100 flex items-center justify-between shrink-0">
+                  <h3 className="font-bold text-gray-900 text-base">Select Retail Partner</h3>
+                  <button onClick={() => setShowPartnerPicker(false)} className="text-gray-400 hover:text-gray-600 p-1">✕</button>
+                </div>
+                <div className="px-4 py-3 border-b border-gray-50 shrink-0">
                   <input
                     type="search" value={partnerSearch} onChange={e => setPartnerSearch(e.target.value)}
                     placeholder="Search partner accounts…"
@@ -1701,7 +1703,7 @@ export default function POSPage() {
                     autoFocus
                   />
                 </div>
-                <div className="max-h-64 overflow-y-auto px-4 space-y-1">
+                <div className="flex-1 overflow-y-auto px-4 py-2 space-y-1">
                   {partnerListLoading ? (
                     <p className="text-sm text-gray-400 text-center py-4">Loading…</p>
                   ) : partnerList.filter(p => p.partnerName.toLowerCase().includes(partnerSearch.toLowerCase())).length === 0 ? (
@@ -1719,7 +1721,7 @@ export default function POSPage() {
                   )}
                 </div>
                 {billedToPartner && (
-                  <div className="px-4 mt-3">
+                  <div className="px-4 py-3 border-t border-gray-100 shrink-0">
                     <button onClick={() => { setBilledToPartner(null); setShowPartnerPicker(false) }}
                       className="w-full py-2.5 rounded-xl border border-red-200 text-red-500 text-sm font-semibold">
                       Remove partner billing
@@ -1977,7 +1979,7 @@ export default function POSPage() {
                     disabled={saving || savingPartnerOrder || !total || !pickupDate}
                     onClick={handleSaveAndBillPartner}
                     className="w-full py-4 rounded-2xl bg-indigo-600 disabled:opacity-40 text-white font-bold text-lg active:scale-95 transition-all hover:opacity-90">
-                    {savingPartnerOrder ? 'Saving…' : 'Save & Bill Partner'}
+                    {savingPartnerOrder ? 'Saving…' : `Save & Bill ${billedToPartner?.partnerName ?? 'Partner'}`}
                   </button>
                 </div>
               ) : (
