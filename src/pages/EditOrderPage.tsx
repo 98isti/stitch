@@ -95,20 +95,29 @@ export default function EditOrderPage() {
     if (!accountId || !id || !order) return
     setSaving(true)
     try {
-      const total = items.reduce((s, it) => s + it.unitPrice * it.quantity, 0)
       const redoUpgrade = (order.redoPickupDate && !order.originalPickupDate)
         ? { originalPickupDate: order.pickupDate }
         : {}
-      await updateDoc(doc(db, 'accounts', accountId, 'orders', id), {
-        customerName, customerPhone, pickupDate,
-        items: JSON.stringify(items),
-        ...redoUpgrade,
-        orderAmount: Math.round(total * 100) / 100,
-        stillDueAmount: order?.isPaid ? 0 : Math.round(total * 100) / 100,
-        paidAmount: order?.isPaid ? Math.round(total * 100) / 100 : 0,
-        subTotalAmount: Math.round(total / 1.1 * 100) / 100,
-        updatedAt: serverTimestamp(),
-      })
+      if ((order as any).billedToPartnerId) {
+        // Partner-billed order: preserve all monetary/billing fields; metadata only.
+        await updateDoc(doc(db, 'accounts', accountId, 'orders', id), {
+          customerName, customerPhone, pickupDate,
+          ...redoUpgrade,
+          updatedAt: serverTimestamp(),
+        })
+      } else {
+        const total = items.reduce((s, it) => s + it.unitPrice * it.quantity, 0)
+        await updateDoc(doc(db, 'accounts', accountId, 'orders', id), {
+          customerName, customerPhone, pickupDate,
+          items: JSON.stringify(items),
+          ...redoUpgrade,
+          orderAmount: Math.round(total * 100) / 100,
+          stillDueAmount: order?.isPaid ? 0 : Math.round(total * 100) / 100,
+          paidAmount: order?.isPaid ? Math.round(total * 100) / 100 : 0,
+          subTotalAmount: Math.round(total / 1.1 * 100) / 100,
+          updatedAt: serverTimestamp(),
+        })
+      }
       navigate(`/orders/${id}`)
     } catch (e) {
       console.error(e)
@@ -207,11 +216,13 @@ export default function EditOrderPage() {
           className="w-full py-4 rounded-2xl bg-navy text-white font-bold text-base disabled:opacity-50 active:scale-95">
           {saving ? 'Saving…' : 'Save Changes'}
         </button>
-        <button
-          onClick={() => setShowRefundSheet(true)}
-          className="w-full py-3 rounded-2xl border-2 border-red-200 text-red-500 text-sm font-semibold hover:bg-red-50 transition-colors mt-2">
-          Record Refund
-        </button>
+        {!(order as any)?.billedToPartnerId && (
+          <button
+            onClick={() => setShowRefundSheet(true)}
+            className="w-full py-3 rounded-2xl border-2 border-red-200 text-red-500 text-sm font-semibold hover:bg-red-50 transition-colors mt-2">
+            Record Refund
+          </button>
+        )}
       </div>
 
       {showRefundSheet && order && (

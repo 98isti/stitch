@@ -748,11 +748,38 @@ export default function POSPage() {
       // Stable order ID: pre-generate once, persist to sessionStorage for retry.
       // Also store locationId so a shop-switch triggers a fresh ID.
       const storedRaw    = sessionStorage.getItem(PARTNER_IDEM_KEY)
-      const stored       = storedRaw ? (JSON.parse(storedRaw) as { id: string; locId: string }) : null
-      const pendingId    = (stored && stored.locId === locId) ? stored.id
-        : doc(collection(db, 'accounts', accountId, 'orders')).id
-      if (!stored || stored.locId !== locId) {
-        sessionStorage.setItem(PARTNER_IDEM_KEY, JSON.stringify({ id: pendingId, locId }))
+      // Safe parse — legacy keys were plain strings (pre-atomic format); those are ignored.
+      let stored: { id: string; locId: string; barcode: string; cartFP?: string; cartTotal?: number } | null = null
+      try { stored = storedRaw ? JSON.parse(storedRaw) : null } catch { stored = null }
+      // Fingerprint: id is reused only when same shop AND same cart total (avoid cross-cart reuse)
+      // Fingerprint the checkout: same request = same account + shop + partner + customer + items + discount + pickup
+      // Using a hash prevents cross-cart reuse; total alone is insufficient (different carts can share total).
+      // djb2-style hash for cart fingerprint — synchronous, works in browser and Node
+      const cartFPInput = [
+        accountId, locId, billedToPartner.partnerId,
+        customerName, customerPhone,
+        pickupDate ? pickupDate.toLocaleDateString('en-CA') : '',
+        // Full item detail — extras/fabric/stains/components/notes prevent collision on same name or price
+        JSON.stringify(items.map(i => ({
+          cat: i.category, name: i.name, qty: i.quantity, price: i.unitPrice,
+          note: (i as any).note ?? '',
+          extras:     JSON.stringify((i as any).extras ?? []),
+          fabric:     JSON.stringify((i as any).fabric ?? null),
+          stains:     (i as any).stains?.length ?? 0,
+          components: JSON.stringify((i as any).components ?? []),
+        })).sort((a, b) => a.name.localeCompare(b.name))),
+        // Actual computed total guards against same-item same-name price edit collisions
+        String(Math.round(total * 100)),
+        discount ? `${discount.type}:${discount.value}` : '',
+      ].join('|')
+      let _h = 5381
+      for (let _i = 0; _i < cartFPInput.length; _i++) _h = ((_h << 5) + _h + cartFPInput.charCodeAt(_i)) | 0
+      const cartFingerprint = (_h >>> 0).toString(36)
+      const keyValid     = !!(stored && stored.locId === locId && stored.cartFP === cartFingerprint)
+      const pendingId    = keyValid ? stored!.id : doc(collection(db, 'accounts', accountId, 'orders')).id
+      const pendingBarcode = keyValid ? stored!.barcode : crypto.randomUUID()
+      if (!keyValid) {
+        sessionStorage.setItem(PARTNER_IDEM_KEY, JSON.stringify({ id: pendingId, locId, barcode: pendingBarcode, cartFP: cartFingerprint }))
       }
 
       // Pre-generate payment doc ID (deterministic: orderId + suffix)
@@ -772,7 +799,10 @@ export default function POSPage() {
 
         // Idempotency: if order already committed, return existing number
         if (orderSnap.exists()) {
-          orderNumber = orderSnap.data()!.orderNumberString ?? orderSnap.data()!.orderNumber ?? 'committed'
+          // Recover saved values from committed order — no replay overwrites
+          const od = orderSnap.data()!
+          orderNumber = od.orderNumberString ?? String(od.orderNumber ?? 'committed')
+          // Note: pendingBarcode already matches stored.barcode (from session)
           return  // skip all writes — transaction is a no-op
         }
 
@@ -787,10 +817,24 @@ export default function POSPage() {
           orderNumberString: orderNumber,
           orderNumber:       next,
           orderPrefix:       prefix,
+          orderDate:         isoDate(new Date()),
+          barcode:           pendingBarcode,
           customerName,
           customerPhone,
-          pickupDate:        pickupDate?.toLocaleDateString('en-CA') ?? null,
-          items:             JSON.stringify(items.map(i => ({ ...i }))),
+          pickupDate:        pickupDate ? isoDate(pickupDate) : '',
+          items:             JSON.stringify(items.map(i => ({
+            id: (i as any).id, garmentId: (i as any).garmentId,
+            category: i.category, name: i.name,
+            quantity: i.quantity, unitPrice: i.unitPrice, note: (i as any).note ?? '',
+            ...((i as any).components?.length ? { components: (i as any).components } : {}),
+            ...((i as any).extras?.length    ? { extras:     (i as any).extras     } : {}),
+            ...((i as any).colour            ? { colour:     (i as any).colour     } : {}),
+            ...((i as any).fabric            ? { fabric:     (i as any).fabric     } : {}),
+            ...((i as any).stains?.length    ? { stains:     (i as any).stains    } : {}),
+          }))),
+          subTotalAmount:    roundedTotal,  // no discount on partner orders
+          discountApplied:   discountAmount,
+          discountType:      discountAmount > 0 ? 'flat' : null,
           orderAmount:       roundedTotal,
           paidAmount:        0,          // $0 collected from customer
           stillDueAmount:    0,           // $0 due — settled via partner invoice
@@ -884,6 +928,7 @@ export default function POSPage() {
           paymentMethod: 'Partner Account',
           billedToPartner: billedToPartner.partnerName,
           orderNote: orderNote || undefined,
+          barcode: pendingBarcode,
         })
       } catch (e) { console.warn('Partner billing print failed:', e) }
       // Reset sale

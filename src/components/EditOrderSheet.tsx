@@ -185,27 +185,38 @@ export default function EditOrderSheet({ orderId, accountId, onClose, onBack }: 
     if (!accountId || !orderId || !order) return
     setSaving(true)
     try {
-      const total = Math.round(items.reduce((s, it) => s + it.unitPrice * it.quantity, 0) * 100) / 100
-      const existingPaid = Math.round((order.paidAmount ?? 0) * 100) / 100
-      const newDue = Math.max(0, Math.round((total - existingPaid) * 100) / 100)
-      // If this is a legacy redo record (has redoPickupDate but no
-      // originalPickupDate), upgrade it: set originalPickupDate = current
-      // stale pickupDate so effectivePickupDate treats pickupDate as
-      // authoritative going forward. redoPickupDate is preserved as history.
       const redoUpgrade = (order.redoPickupDate && !order.originalPickupDate)
         ? { originalPickupDate: order.pickupDate }
         : {}
-      await updateDoc(doc(db, 'accounts', accountId, 'orders', orderId), {
-        customerName, customerPhone, pickupDate,
-        items: JSON.stringify(items),
-        ...redoUpgrade,
-        orderAmount: total,
-        paidAmount: existingPaid,
-        stillDueAmount: newDue,
-        isPaid: newDue === 0,
-        subTotalAmount: Math.round((total + (order.discountApplied ?? 0)) * 100) / 100,
-        updatedAt: serverTimestamp(),
-      })
+
+      if ((order as any).billedToPartnerId) {
+        // Partner-billed order: permit non-price edits only.
+        // Monetary fields (orderAmount, paidAmount, stillDueAmount, partnerAmountOwed)
+        // are preserved exactly as saved — price-changing edits are not supported here.
+        // $0 customer due/paid is maintained; only metadata is updated.
+        await updateDoc(doc(db, 'accounts', accountId, 'orders', orderId), {
+          customerName, customerPhone, pickupDate,
+          ...redoUpgrade,
+          updatedAt: serverTimestamp(),
+          // Items are NOT written — prevents silent price divergence from partner invoice.
+          // Price edits on partner orders must go through dedicated partner billing flow.
+        })
+      } else {
+        const total = Math.round(items.reduce((s, it) => s + it.unitPrice * it.quantity, 0) * 100) / 100
+        const existingPaid = Math.round((order.paidAmount ?? 0) * 100) / 100
+        const newDue = Math.max(0, Math.round((total - existingPaid) * 100) / 100)
+        await updateDoc(doc(db, 'accounts', accountId, 'orders', orderId), {
+          customerName, customerPhone, pickupDate,
+          items: JSON.stringify(items),
+          ...redoUpgrade,
+          orderAmount: total,
+          paidAmount: existingPaid,
+          stillDueAmount: newDue,
+          isPaid: newDue === 0,
+          subTotalAmount: Math.round((total + (order.discountApplied ?? 0)) * 100) / 100,
+          updatedAt: serverTimestamp(),
+        })
+      }
       onBack() // go back to detail sheet after save
     } catch (e) {
       console.error(e)
@@ -215,6 +226,7 @@ export default function EditOrderSheet({ orderId, accountId, onClose, onBack }: 
 
   if (!orderId) return null
 
+  const isPartnerOrder = !!(order as any)?.billedToPartnerId
   const total = items.reduce((s, it) => s + it.unitPrice * it.quantity, 0)
 
   return (
@@ -282,30 +294,38 @@ export default function EditOrderSheet({ orderId, accountId, onClose, onBack }: 
                     <div key={item.id} className="bg-white rounded-xl p-3 border border-gray-100">
                       <div className="flex items-start justify-between mb-2">
                         <p className="text-xs font-bold text-navy uppercase tracking-wide">{item.category}</p>
-                        <button onClick={() => removeItem(idx)}
-                          className="p-1 text-gray-300 hover:text-red-500 transition-colors">
-                          <Trash2 size={14} />
-                        </button>
+                        {!isPartnerOrder && (
+                          <button onClick={() => removeItem(idx)}
+                            className="p-1 text-gray-300 hover:text-red-500 transition-colors">
+                            <Trash2 size={14} />
+                          </button>
+                        )}
                       </div>
-                      <input value={item.name} onChange={e => updateItem(idx, 'name', e.target.value)}
-                        className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-navy mb-2" />
+                      <input value={item.name} readOnly={isPartnerOrder}
+                        onChange={e => !isPartnerOrder && updateItem(idx, 'name', e.target.value)}
+                        className={`w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-navy mb-2 ${isPartnerOrder ? 'bg-gray-50 cursor-not-allowed opacity-70' : ''}`} />
                       <div className="flex gap-3">
                         <div className="flex items-center gap-2">
                           <span className="text-xs text-gray-400">Qty</span>
-                          <input type="number" min="1" value={item.quantity}
-                            onChange={e => updateItem(idx, 'quantity', parseInt(e.target.value) || 1)}
-                            className="w-14 border border-gray-200 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none focus:border-navy" />
+                          <input type="number" min="1" value={item.quantity} readOnly={isPartnerOrder}
+                            onChange={e => !isPartnerOrder && updateItem(idx, 'quantity', parseInt(e.target.value) || 1)}
+                            className={`w-14 border border-gray-200 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none focus:border-navy ${isPartnerOrder ? 'bg-gray-50 cursor-not-allowed opacity-70' : ''}`} />
                         </div>
                         <div className="flex items-center gap-2">
                           <span className="text-xs text-gray-400">$</span>
-                          <input type="number" step="0.01" min="0" value={item.unitPrice}
-                            onChange={e => updateItem(idx, 'unitPrice', parseFloat(e.target.value) || 0)}
-                            className="w-24 border border-gray-200 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none focus:border-navy" />
+                          <input type="number" step="0.01" min="0" value={item.unitPrice} readOnly={isPartnerOrder}
+                            onChange={e => !isPartnerOrder && updateItem(idx, 'unitPrice', parseFloat(e.target.value) || 0)}
+                            className={`w-24 border border-gray-200 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none focus:border-navy ${isPartnerOrder ? 'bg-gray-50 cursor-not-allowed opacity-70' : ''}`} />
                         </div>
                         <p className="ml-auto text-sm font-semibold text-gray-900 self-center">
                           ${(item.unitPrice * item.quantity).toFixed(2)}
                         </p>
                       </div>
+                      {isPartnerOrder && idx === 0 && (
+                        <p className="mt-2 text-xs text-amber-600 font-medium">
+                          Item prices are locked — edit through partner billing
+                        </p>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -324,11 +344,13 @@ export default function EditOrderSheet({ orderId, accountId, onClose, onBack }: 
               </div>
 
               {/* Refund */}
-              <button
-                onClick={() => setShowRefundSheet(true)}
-                className="w-full py-3 rounded-2xl border-2 border-red-200 text-red-500 text-sm font-semibold hover:bg-red-50 transition-colors">
-                Record Refund
-              </button>
+              {!isPartnerOrder && (
+                <button
+                  onClick={() => setShowRefundSheet(true)}
+                  className="w-full py-3 rounded-2xl border-2 border-red-200 text-red-500 text-sm font-semibold hover:bg-red-50 transition-colors">
+                  Record Refund
+                </button>
+              )}
             </>
           )}
         </div>
