@@ -14,6 +14,7 @@ interface DaySummary {
   date: string       // YYYY-MM-DD
   cash: number
   card: number
+  other: number
   total: number
 }
 
@@ -91,11 +92,12 @@ export default function ReportsPage() {
             {/* Table */}
             <div className="bg-white rounded-2xl border border-gray-100 overflow-hidden">
               {/* Table header */}
-              <div className="grid grid-cols-6 px-6 py-4 bg-gray-50 border-b border-gray-100">
+              <div className="grid grid-cols-7 px-6 py-4 bg-gray-50 border-b border-gray-100">
                 <p className="text-sm font-bold text-gray-500 uppercase tracking-wide">Day</p>
                 <p className="text-sm font-bold text-gray-500 uppercase tracking-wide col-span-2">Date</p>
                 <p className="text-sm font-bold text-gray-500 uppercase tracking-wide text-right">Cash</p>
                 <p className="text-sm font-bold text-gray-500 uppercase tracking-wide text-right">Card</p>
+                <p className="text-sm font-bold text-gray-500 uppercase tracking-wide text-right">Other</p>
                 <p className="text-sm font-bold text-gray-500 uppercase tracking-wide text-right">Total</p>
               </div>
 
@@ -116,10 +118,10 @@ export default function ReportsPage() {
                 }
 
                 const elements: React.ReactNode[] = []
-                let weekCash = 0, weekCard = 0
+                let weekCash = 0, weekCard = 0, weekOther = 0
                 let currentWeek = rows.length > 0 ? getMondayIso(rows[0].date) : ''
 
-                let monthCash = 0, monthCard = 0
+                let monthCash = 0, monthCard = 0, monthOther = 0
                 let currentMonth = rows.length > 0 ? rows[0].date.slice(0, 7) : ''
 
                 rows.forEach((row, i) => {
@@ -130,14 +132,15 @@ export default function ReportsPage() {
                   if (rowWeek !== currentWeek) {
                     elements.push(
                       <div key={`week-${currentWeek}`}
-                        className="grid grid-cols-6 px-6 py-4 bg-tan/20 border-b border-gray-200 items-center">
+                        className="grid grid-cols-7 px-6 py-4 bg-tan/20 border-b border-gray-200 items-center">
                         <p className="text-sm font-bold text-navy col-span-3 uppercase tracking-wide">Week Total</p>
                         <p className="text-sm font-bold text-navy text-right">{fmt(weekCash)}</p>
                         <p className="text-sm font-bold text-navy text-right">{fmt(weekCard)}</p>
-                        <p className="text-sm font-bold text-navy text-right">{fmt(weekCash + weekCard)}</p>
+                        <p className="text-sm font-bold text-navy text-right">{weekOther > 0 ? fmt(weekOther) : '—'}</p>
+                        <p className="text-sm font-bold text-navy text-right">{fmt(weekCash + weekCard + weekOther)}</p>
                       </div>
                     )
-                    weekCash = 0; weekCard = 0
+                    weekCash = 0; weekCard = 0; weekOther = 0
                     currentWeek = rowWeek
                   }
 
@@ -147,19 +150,20 @@ export default function ReportsPage() {
                     const monthName = new Date(my, mm - 1, 1).toLocaleDateString('en-AU', { month: 'long', year: 'numeric' })
                     elements.push(
                       <div key={`month-${currentMonth}`}
-                        className="grid grid-cols-6 px-6 py-4 bg-navy items-center">
+                        className="grid grid-cols-7 px-6 py-4 bg-navy items-center">
                         <p className="text-sm font-bold text-white col-span-3">{monthName} Total</p>
                         <p className="text-sm font-bold text-white text-right">{fmt(monthCash)}</p>
                         <p className="text-sm font-bold text-white text-right">{fmt(monthCard)}</p>
-                        <p className="text-sm font-bold text-white text-right">{fmt(monthCash + monthCard)}</p>
+                        <p className="text-sm font-bold text-white text-right">{monthOther > 0 ? fmt(monthOther) : '—'}</p>
+                        <p className="text-sm font-bold text-white text-right">{fmt(monthCash + monthCard + monthOther)}</p>
                       </div>
                     )
-                    monthCash = 0; monthCard = 0
+                    monthCash = 0; monthCard = 0; monthOther = 0
                     currentMonth = rowMonth
                   }
 
-                  weekCash += row.cash; weekCard += row.card
-                  monthCash += row.cash; monthCard += row.card
+                  weekCash += row.cash; weekCard += row.card; weekOther += row.other ?? 0
+                  monthCash += row.cash; monthCard += row.card; monthOther += row.other ?? 0
 
                   const [y, m, d] = row.date.split('-').map(Number)
                   const dt = new Date(y, m - 1, d)
@@ -168,11 +172,12 @@ export default function ReportsPage() {
 
                   elements.push(
                     <div key={row.date}
-                      className={`grid grid-cols-6 px-6 py-5 items-center ${i < rows.length - 1 ? 'border-b border-gray-100' : ''}`}>
+                      className={`grid grid-cols-7 px-6 py-5 items-center ${i < rows.length - 1 ? 'border-b border-gray-100' : ''}`}>
                       <p className="text-base font-semibold text-gray-900">{dayName}</p>
                       <p className="text-base text-gray-600 col-span-2">{dateStr}</p>
                       <p className="text-base text-gray-700 text-right">{fmt(row.cash)}</p>
                       <p className="text-base text-gray-700 text-right">{fmt(row.card)}</p>
+                      <p className="text-base text-gray-700 text-right">{row.other > 0 ? fmt(row.other) : '—'}</p>
                       <p className="text-base font-bold text-gray-900 text-right">{fmt(row.total)}</p>
                     </div>
                   )
@@ -181,11 +186,12 @@ export default function ReportsPage() {
                 // Last week subtotal
                 elements.push(
                   <div key={`week-${currentWeek}-last`}
-                    className="grid grid-cols-6 px-6 py-4 bg-tan/20 border-b border-gray-200 items-center">
+                    className="grid grid-cols-7 px-6 py-4 bg-tan/20 border-b border-gray-200 items-center">
                     <p className="text-sm font-bold text-navy col-span-3 uppercase tracking-wide">Week Total</p>
                     <p className="text-sm font-bold text-navy text-right">{fmt(weekCash)}</p>
                     <p className="text-sm font-bold text-navy text-right">{fmt(weekCard)}</p>
-                    <p className="text-sm font-bold text-navy text-right">{fmt(weekCash + weekCard)}</p>
+                    <p className="text-sm font-bold text-navy text-right">{weekOther > 0 ? fmt(weekOther) : '—'}</p>
+                    <p className="text-sm font-bold text-navy text-right">{fmt(weekCash + weekCard + weekOther)}</p>
                   </div>
                 )
 
@@ -194,11 +200,12 @@ export default function ReportsPage() {
                 const lastMonthName = new Date(lmy, lmm - 1, 1).toLocaleDateString('en-AU', { month: 'long', year: 'numeric' })
                 elements.push(
                   <div key={`month-${currentMonth}-last`}
-                    className="grid grid-cols-6 px-6 py-4 bg-navy items-center">
+                    className="grid grid-cols-7 px-6 py-4 bg-navy items-center">
                     <p className="text-sm font-bold text-white col-span-3">{lastMonthName} Total</p>
                     <p className="text-sm font-bold text-white text-right">{fmt(monthCash)}</p>
                     <p className="text-sm font-bold text-white text-right">{fmt(monthCard)}</p>
-                    <p className="text-sm font-bold text-white text-right">{fmt(monthCash + monthCard)}</p>
+                    <p className="text-sm font-bold text-white text-right">{monthOther > 0 ? fmt(monthOther) : '—'}</p>
+                    <p className="text-sm font-bold text-white text-right">{fmt(monthCash + monthCard + monthOther)}</p>
                   </div>
                 )
 

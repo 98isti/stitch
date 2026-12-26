@@ -748,11 +748,16 @@ export default function POSPage() {
       // Stable order ID: pre-generate once, persist to sessionStorage for retry.
       // Also store locationId so a shop-switch triggers a fresh ID.
       const storedRaw    = sessionStorage.getItem(PARTNER_IDEM_KEY)
-      const stored       = storedRaw ? (JSON.parse(storedRaw) as { id: string; locId: string }) : null
-      const pendingId    = (stored && stored.locId === locId) ? stored.id
-        : doc(collection(db, 'accounts', accountId, 'orders')).id
-      if (!stored || stored.locId !== locId) {
-        sessionStorage.setItem(PARTNER_IDEM_KEY, JSON.stringify({ id: pendingId, locId }))
+      // Safe parse — legacy keys were plain strings (pre-atomic format); those are ignored.
+      let stored: { id: string; locId: string; barcode: string; cartTotal: number } | null = null
+      try { stored = storedRaw ? JSON.parse(storedRaw) : null } catch { stored = null }
+      // Fingerprint: id is reused only when same shop AND same cart total (avoid cross-cart reuse)
+      const cartTotal    = Math.round(total * 100) / 100
+      const keyValid     = !!(stored && stored.locId === locId && stored.cartTotal === cartTotal)
+      const pendingId    = keyValid ? stored!.id : doc(collection(db, 'accounts', accountId, 'orders')).id
+      const pendingBarcode = keyValid ? stored!.barcode : crypto.randomUUID()
+      if (!keyValid) {
+        sessionStorage.setItem(PARTNER_IDEM_KEY, JSON.stringify({ id: pendingId, locId, barcode: pendingBarcode, cartTotal }))
       }
 
       // Pre-generate payment doc ID (deterministic: orderId + suffix)
@@ -772,7 +777,10 @@ export default function POSPage() {
 
         // Idempotency: if order already committed, return existing number
         if (orderSnap.exists()) {
-          orderNumber = orderSnap.data()!.orderNumberString ?? orderSnap.data()!.orderNumber ?? 'committed'
+          // Recover saved values from committed order — no replay overwrites
+          const od = orderSnap.data()!
+          orderNumber = od.orderNumberString ?? String(od.orderNumber ?? 'committed')
+          // Note: pendingBarcode already matches stored.barcode (from session)
           return  // skip all writes — transaction is a no-op
         }
 
@@ -787,10 +795,24 @@ export default function POSPage() {
           orderNumberString: orderNumber,
           orderNumber:       next,
           orderPrefix:       prefix,
+          orderDate:         isoDate(new Date()),
+          barcode:           pendingBarcode,
           customerName,
           customerPhone,
-          pickupDate:        pickupDate?.toLocaleDateString('en-CA') ?? null,
-          items:             JSON.stringify(items.map(i => ({ ...i }))),
+          pickupDate:        pickupDate ? isoDate(pickupDate) : '',
+          items:             JSON.stringify(items.map(i => ({
+            id: (i as any).id, garmentId: (i as any).garmentId,
+            category: i.category, name: i.name,
+            quantity: i.quantity, unitPrice: i.unitPrice, note: (i as any).note ?? '',
+            ...((i as any).components?.length ? { components: (i as any).components } : {}),
+            ...((i as any).extras?.length    ? { extras:     (i as any).extras     } : {}),
+            ...((i as any).colour            ? { colour:     (i as any).colour     } : {}),
+            ...((i as any).fabric            ? { fabric:     (i as any).fabric     } : {}),
+            ...((i as any).stains?.length    ? { stains:     (i as any).stains    } : {}),
+          }))),
+          subTotalAmount:    roundedTotal,  // no discount on partner orders
+          discountApplied:   0,
+          discountType:      null,
           orderAmount:       roundedTotal,
           paidAmount:        0,          // $0 collected from customer
           stillDueAmount:    0,           // $0 due — settled via partner invoice
