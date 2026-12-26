@@ -185,27 +185,38 @@ export default function EditOrderSheet({ orderId, accountId, onClose, onBack }: 
     if (!accountId || !orderId || !order) return
     setSaving(true)
     try {
-      const total = Math.round(items.reduce((s, it) => s + it.unitPrice * it.quantity, 0) * 100) / 100
-      const existingPaid = Math.round((order.paidAmount ?? 0) * 100) / 100
-      const newDue = Math.max(0, Math.round((total - existingPaid) * 100) / 100)
-      // If this is a legacy redo record (has redoPickupDate but no
-      // originalPickupDate), upgrade it: set originalPickupDate = current
-      // stale pickupDate so effectivePickupDate treats pickupDate as
-      // authoritative going forward. redoPickupDate is preserved as history.
       const redoUpgrade = (order.redoPickupDate && !order.originalPickupDate)
         ? { originalPickupDate: order.pickupDate }
         : {}
-      await updateDoc(doc(db, 'accounts', accountId, 'orders', orderId), {
-        customerName, customerPhone, pickupDate,
-        items: JSON.stringify(items),
-        ...redoUpgrade,
-        orderAmount: total,
-        paidAmount: existingPaid,
-        stillDueAmount: newDue,
-        isPaid: newDue === 0,
-        subTotalAmount: Math.round((total + (order.discountApplied ?? 0)) * 100) / 100,
-        updatedAt: serverTimestamp(),
-      })
+
+      if ((order as any).billedToPartnerId) {
+        // Partner-billed order: permit non-price edits only.
+        // Monetary fields (orderAmount, paidAmount, stillDueAmount, partnerAmountOwed)
+        // are preserved exactly as saved — price-changing edits are not supported here.
+        // $0 customer due/paid is maintained; only metadata is updated.
+        await updateDoc(doc(db, 'accounts', accountId, 'orders', orderId), {
+          customerName, customerPhone, pickupDate,
+          ...redoUpgrade,
+          updatedAt: serverTimestamp(),
+          // Items are NOT written — prevents silent price divergence from partner invoice.
+          // Price edits on partner orders must go through dedicated partner billing flow.
+        })
+      } else {
+        const total = Math.round(items.reduce((s, it) => s + it.unitPrice * it.quantity, 0) * 100) / 100
+        const existingPaid = Math.round((order.paidAmount ?? 0) * 100) / 100
+        const newDue = Math.max(0, Math.round((total - existingPaid) * 100) / 100)
+        await updateDoc(doc(db, 'accounts', accountId, 'orders', orderId), {
+          customerName, customerPhone, pickupDate,
+          items: JSON.stringify(items),
+          ...redoUpgrade,
+          orderAmount: total,
+          paidAmount: existingPaid,
+          stillDueAmount: newDue,
+          isPaid: newDue === 0,
+          subTotalAmount: Math.round((total + (order.discountApplied ?? 0)) * 100) / 100,
+          updatedAt: serverTimestamp(),
+        })
+      }
       onBack() // go back to detail sheet after save
     } catch (e) {
       console.error(e)

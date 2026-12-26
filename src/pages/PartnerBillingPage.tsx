@@ -284,7 +284,10 @@ export default function PartnerBillingPage() {
               const qty     = Number(item.quantity ?? 1)
               const unit    = Number(item.unitPrice ?? 0)
               const extras  = (item.extras ?? []).reduce((s: number, e: any) => s + Number(e.price ?? 0), 0)
-              const perItem = Math.round((unit + extras) * 100) / 100
+              // Apply same surcharge rules as POS checkout (toReceiptItem formula)
+              const fabric  = Number(item.fabric?.price ?? 0)
+              const stains  = Number((item.stains?.length ?? 0)) * 2
+              const perItem = Math.round((unit + extras + fabric + stains) * 100) / 100
               return { orderRef: o.orderNumberString, date: orderDate,
                 description: [item.category, item.name].filter(Boolean).join(' — ') || 'Alteration',
                 quantity: qty, unitPriceIncGST: perItem,

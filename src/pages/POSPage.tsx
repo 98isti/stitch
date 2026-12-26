@@ -749,15 +749,27 @@ export default function POSPage() {
       // Also store locationId so a shop-switch triggers a fresh ID.
       const storedRaw    = sessionStorage.getItem(PARTNER_IDEM_KEY)
       // Safe parse — legacy keys were plain strings (pre-atomic format); those are ignored.
-      let stored: { id: string; locId: string; barcode: string; cartTotal: number } | null = null
+      let stored: { id: string; locId: string; barcode: string; cartFP?: string; cartTotal?: number } | null = null
       try { stored = storedRaw ? JSON.parse(storedRaw) : null } catch { stored = null }
       // Fingerprint: id is reused only when same shop AND same cart total (avoid cross-cart reuse)
-      const cartTotal    = Math.round(total * 100) / 100
-      const keyValid     = !!(stored && stored.locId === locId && stored.cartTotal === cartTotal)
+      // Fingerprint the checkout: same request = same account + shop + partner + customer + items + discount + pickup
+      // Using a hash prevents cross-cart reuse; total alone is insufficient (different carts can share total).
+      // djb2-style hash for cart fingerprint — synchronous, works in browser and Node
+      const cartFPInput = [
+        accountId, locId, billedToPartner.partnerId,
+        customerName, customerPhone,
+        pickupDate ? pickupDate.toLocaleDateString('en-CA') : '',
+        JSON.stringify(items.map(i => `${i.category}:${i.name}:${i.quantity}:${i.unitPrice}`).sort()),
+        discount ? `${discount.type}:${discount.value}` : '',
+      ].join('|')
+      let _h = 5381
+      for (let _i = 0; _i < cartFPInput.length; _i++) _h = ((_h << 5) + _h + cartFPInput.charCodeAt(_i)) | 0
+      const cartFingerprint = (_h >>> 0).toString(36)
+      const keyValid     = !!(stored && stored.locId === locId && stored.cartFP === cartFingerprint)
       const pendingId    = keyValid ? stored!.id : doc(collection(db, 'accounts', accountId, 'orders')).id
       const pendingBarcode = keyValid ? stored!.barcode : crypto.randomUUID()
       if (!keyValid) {
-        sessionStorage.setItem(PARTNER_IDEM_KEY, JSON.stringify({ id: pendingId, locId, barcode: pendingBarcode, cartTotal }))
+        sessionStorage.setItem(PARTNER_IDEM_KEY, JSON.stringify({ id: pendingId, locId, barcode: pendingBarcode, cartFP: cartFingerprint }))
       }
 
       // Pre-generate payment doc ID (deterministic: orderId + suffix)
@@ -811,8 +823,8 @@ export default function POSPage() {
             ...((i as any).stains?.length    ? { stains:     (i as any).stains    } : {}),
           }))),
           subTotalAmount:    roundedTotal,  // no discount on partner orders
-          discountApplied:   0,
-          discountType:      null,
+          discountApplied:   discountAmount,
+          discountType:      discountAmount > 0 ? 'flat' : null,
           orderAmount:       roundedTotal,
           paidAmount:        0,          // $0 collected from customer
           stillDueAmount:    0,           // $0 due — settled via partner invoice
@@ -906,6 +918,7 @@ export default function POSPage() {
           paymentMethod: 'Partner Account',
           billedToPartner: billedToPartner.partnerName,
           orderNote: orderNote || undefined,
+          barcode: pendingBarcode,
         })
       } catch (e) { console.warn('Partner billing print failed:', e) }
       // Reset sale
