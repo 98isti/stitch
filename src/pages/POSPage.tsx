@@ -759,7 +759,17 @@ export default function POSPage() {
         accountId, locId, billedToPartner.partnerId,
         customerName, customerPhone,
         pickupDate ? pickupDate.toLocaleDateString('en-CA') : '',
-        JSON.stringify(items.map(i => `${i.category}:${i.name}:${i.quantity}:${i.unitPrice}`).sort()),
+        // Full item detail — extras/fabric/stains/components/notes prevent collision on same name or price
+        JSON.stringify(items.map(i => ({
+          cat: i.category, name: i.name, qty: i.quantity, price: i.unitPrice,
+          note: (i as any).note ?? '',
+          extras:     JSON.stringify((i as any).extras ?? []),
+          fabric:     JSON.stringify((i as any).fabric ?? null),
+          stains:     (i as any).stains?.length ?? 0,
+          components: JSON.stringify((i as any).components ?? []),
+        })).sort((a, b) => a.name.localeCompare(b.name))),
+        // Actual computed total guards against same-item same-name price edit collisions
+        String(Math.round(total * 100)),
         discount ? `${discount.type}:${discount.value}` : '',
       ].join('|')
       let _h = 5381

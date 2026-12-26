@@ -216,11 +216,13 @@ export default function EditOrderPage() {
           className="w-full py-4 rounded-2xl bg-navy text-white font-bold text-base disabled:opacity-50 active:scale-95">
           {saving ? 'Saving…' : 'Save Changes'}
         </button>
-        <button
-          onClick={() => setShowRefundSheet(true)}
-          className="w-full py-3 rounded-2xl border-2 border-red-200 text-red-500 text-sm font-semibold hover:bg-red-50 transition-colors mt-2">
-          Record Refund
-        </button>
+        {!(order as any)?.billedToPartnerId && (
+          <button
+            onClick={() => setShowRefundSheet(true)}
+            className="w-full py-3 rounded-2xl border-2 border-red-200 text-red-500 text-sm font-semibold hover:bg-red-50 transition-colors mt-2">
+            Record Refund
+          </button>
+        )}
       </div>
 
       {showRefundSheet && order && (

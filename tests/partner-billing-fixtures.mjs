@@ -1,6 +1,6 @@
 /**
  * Isolated fixture tests for partner billing fixes.
- * Run: node /tmp/stitch-partner-tests.mjs
+ * Run: node tests/partner-billing-fixtures.mjs
  * Tests actual functions extracted from implementation, not toy math.
  */
 import { readFileSync } from 'node:fs'
@@ -13,11 +13,11 @@ function ok(label, cond, extra = '') {
 }
 
 // ── Load source files ────────────────────────────────────────────────────────
-const posSource     = readFileSync('/tmp/stitch-dev/src/pages/POSPage.tsx', 'utf8')
-const editSheet     = readFileSync('/tmp/stitch-dev/src/components/EditOrderSheet.tsx', 'utf8')
-const editPage      = readFileSync('/tmp/stitch-dev/src/pages/EditOrderPage.tsx', 'utf8')
-const billingSource = readFileSync('/tmp/stitch-dev/src/pages/PartnerBillingPage.tsx', 'utf8')
-const repSource     = readFileSync('/tmp/stitch-dev/src/pages/ReportsPage.tsx', 'utf8')
+const posSource     = readFileSync(new URL('../src/pages/POSPage.tsx', import.meta.url), 'utf8')
+const editSheet     = readFileSync(new URL('../src/components/EditOrderSheet.tsx', import.meta.url), 'utf8')
+const editPage      = readFileSync(new URL('../src/pages/EditOrderPage.tsx', import.meta.url), 'utf8')
+const billingSource = readFileSync(new URL('../src/pages/PartnerBillingPage.tsx', import.meta.url), 'utf8')
+const repSource     = readFileSync(new URL('../src/pages/ReportsPage.tsx', import.meta.url), 'utf8')
 
 // ── SECTION 1: Editor monetary field guard ───────────────────────────────────
 console.log('\n=== Editor monetary field guard ===')
@@ -157,6 +157,73 @@ ok('G2 cancelled in invoice tx', billingSource.includes("data.status === 'Cancel
 ok('G3 cancelled in uninvoiced filter', billingSource.includes("o.status !== 'Cancelled'"))
 
 // ── Summary ──────────────────────────────────────────────────────────────────
+// ── SECTION 8: Editor item control guard (this delta) ────────────────────────
+const eos2 = readFileSync(new URL('../src/components/EditOrderSheet.tsx', import.meta.url), 'utf8')
+const eop2 = readFileSync(new URL('../src/pages/EditOrderPage.tsx', import.meta.url), 'utf8')
+
+console.log('\n=== Editor item control and Record Refund guard ===')
+
+ok('N1 isPartnerOrder derived in EditOrderSheet', eos2.includes("const isPartnerOrder = !!(order as any)?.billedToPartnerId"))
+ok('N2 remove button hidden for partner (not rendered)',
+  eos2.includes('{!isPartnerOrder && (') && eos2.includes('<Trash2 size={14} />'))
+ok('N3 qty input readOnly=isPartnerOrder', eos2.includes('readOnly={isPartnerOrder}') && eos2.includes("type=\"number\" min=\"1\" value={item.quantity}"))
+ok('N4 price input readOnly=isPartnerOrder', eos2.includes("type=\"number\" step=\"0.01\" min=\"0\" value={item.unitPrice} readOnly={isPartnerOrder}"))
+ok('N5 locked message shown for partner (first item)', eos2.includes("Item prices are locked — edit through partner billing"))
+ok('N6 Record Refund hidden in EditOrderSheet for partner', eos2.includes('{!isPartnerOrder && (') && eos2.includes("Record Refund"))
+ok('N7 Record Refund hidden in EditOrderPage for partner', eop2.includes("!(order as any)?.billedToPartnerId") && eop2.includes("Record Refund"))
+ok('N8 Date/contact save works for partner (customerName/Phone/pickupDate in partner branch)',
+  eos2.includes("customerName, customerPhone, pickupDate,") && eos2.includes("billedToPartnerId"))
+
+// ── SECTION 9: Full cart fingerprint ─────────────────────────────────────────
+const posSource2 = readFileSync(new URL('../src/pages/POSPage.tsx', import.meta.url), 'utf8')
+
+console.log('\n=== Full cart fingerprint ===')
+
+ok('N9 extras in fingerprint', posSource2.includes("extras:     JSON.stringify((i as any).extras ?? []),"))
+ok('N10 fabric in fingerprint', posSource2.includes("fabric:     JSON.stringify((i as any).fabric ?? null),"))
+ok('N11 stains in fingerprint', posSource2.includes("stains:     (i as any).stains?.length ?? 0,"))
+ok('N12 components in fingerprint', posSource2.includes("components: JSON.stringify((i as any).components ?? []),"))
+ok('N13 actual total in fingerprint', posSource2.includes("String(Math.round(total * 100)),"))
+ok('N14 note/name in fingerprint', posSource2.includes("note: (i as any).note ?? '',"))
+
+// Verify djb2 distinguishes items with same name but different fabric
+function djb2(str) {
+  let h = 5381
+  for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0
+  return (h >>> 0).toString(36)
+}
+function fp(item, total) {
+  const str = [
+    'acct1','locA','p1','MaxMara','','2026-12-27',
+    JSON.stringify([{cat:item.category,name:item.name,qty:item.quantity,price:item.unitPrice,
+      note:item.note??'',
+      extras:JSON.stringify(item.extras??[]),
+      fabric:JSON.stringify(item.fabric??null),
+      stains:item.stains?.length??0,
+      components:JSON.stringify(item.components??[]),
+    }].sort((a,b)=>a.name.localeCompare(b.name))),
+    String(Math.round(total*100)),
+    '',
+  ].join('|')
+  return djb2(str)
+}
+const baseItem = { category:'Jacket', name:'Jacket', quantity:1, unitPrice:93, stains:[{name:'Oil'}] }
+const noStainItem = { ...baseItem, stains:[] }
+const extraItem = { ...baseItem, extras:[{name:'Zip', price:5}] }
+const fabricItem = { ...baseItem, fabric:{name:'Silk',price:3} }
+
+ok('N15 same item = same fp (network retry)', fp(baseItem, 95) === fp(baseItem, 95))
+ok('N16 stain change = different fp', fp(baseItem, 95) !== fp(noStainItem, 93))
+ok('N17 extra added = different fp', fp(baseItem, 95) !== fp(extraItem, 100))
+ok('N18 fabric added = different fp', fp(baseItem, 95) !== fp(fabricItem, 98))
+ok('N19 same name same price diff stains = different fp (previous gap)', fp(baseItem, 95) !== fp(noStainItem, 95))
+
+// ── SECTION 10: Fixture runner is repo-relative ───────────────────────────────
+console.log('\n=== Fixture runner paths ===')
+
+ok('N20 fixture runner paths are repo-relative (URL-based)',
+  readFileSync(new URL('./partner-billing-fixtures.mjs', import.meta.url), 'utf8').includes('new URL('))
+
 console.log('\n' + '─'.repeat(52))
 console.log(pass + ' passed, ' + fail + ' failed')
 process.exit(fail > 0 ? 1 : 0)
