@@ -258,7 +258,7 @@ ok('SRC11 no POS tagging suggestion', !src.includes('Tag at POS'))
 ok('SRC12 "cannot be invoiced" in UI', src.includes('cannot be invoiced'))
 ok('SRC13 Retry button in error UI', src.includes('Retry'))
 ok('SRC14 existing tagged path (billedToPartnerId check) unchanged', src.includes("o.billedToPartnerId === partner.id &&"))
-ok('SRC15 read count documented in comment', src.includes('3000') && src.includes('docs/month'))
+ok('SRC15 read count documented in comment', src.includes('200') && src.includes('docs/month'))
 
 console.log('\n' + '─'.repeat(52))
 console.log(pass + ' passed, ' + fail + ' failed')

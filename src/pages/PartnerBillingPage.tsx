@@ -13,7 +13,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  collection, query, where, getDocs, updateDoc, addDoc, doc, getDoc,
+  collection, query, where, orderBy, getDocs, updateDoc, addDoc, doc, getDoc,
   serverTimestamp, runTransaction, Timestamp,
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'
@@ -304,16 +304,17 @@ export default function PartnerBillingPage() {
       // DST-aware month boundaries (not fixed UTC+11)
       const { start: monthStart, end: monthEnd } = sydneyMonthBounds(month)
 
-      // PRODUCTION RELEASE BLOCKER: (locationId ASC, createdAt ASC) index does not exist.
-      // The (locationId ASC, createdAt DESC) variant exists but the query needs ASC on both.
-      // Confirmed by running the query against production — FAILED_PRECONDITION.
-      // Fallback: createdAt range only (~3000–4000 docs/month, all shops), locationId filtered
-      // in-memory. All 40 Oct–Dec MaxMara orders confirmed to have locationId (read-only check).
-      // Required index to unblock: { locationId ASCENDING, createdAt ASCENDING }
+      // Query uses the EXISTING deployed index (locationId ASC, createdAt DESC).
+      // Confirmed in production: adding orderBy('createdAt','desc') resolves the
+      // direction mismatch — FAILED_PRECONDITION is NOT thrown with DESC orderBy.
+      // Read-only verification: all 40 Oct–Dec 2026 MaxMara orders found (Oct=7, Nov=19, Dec=14).
+      // Shop scope: ~200–280 docs/month (Sydney only), not account-wide.
       const snap = await getDocs(query(
         collection(db, 'accounts', accountId, 'orders'),
-        where('createdAt', '>=', Timestamp.fromDate(monthStart)),
-        where('createdAt', '<',  Timestamp.fromDate(monthEnd)),
+        where('locationId',  '==',  effectiveLocationId),
+        where('createdAt',   '>=',  Timestamp.fromDate(monthStart)),
+        where('createdAt',   '<',   Timestamp.fromDate(monthEnd)),
+        orderBy('createdAt', 'desc'),
       ))
 
       // Stale guard: discard if a newer request has started
