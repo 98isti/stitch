@@ -281,13 +281,17 @@ export default function PartnerBillingPage() {
     // ── Exact identity gate — no other account or partner may trigger this ───
     if (accountId !== LEGACY_ACCOUNT_ID)  return
     if (partner.id !== LEGACY_PARTNER_ID) return
-    // Location must be verified against stable locationId (preferred) or name
+    // Location must be exact verified Sydney ID.
+    // A wrong explicit locationId (different shop) is blocked even if the name says 'Sydney'.
+    // Fall back to name only when profile locationId is completely absent.
+    if (partner.locationId && partner.locationId !== LEGACY_LOCATION_ID) return  // wrong explicit ID
     const effectiveLocationId = partner.locationId ?? (partner.locationName === 'Sydney' ? LEGACY_LOCATION_ID : null)
-    if (!effectiveLocationId) return  // cannot scope without stable location
+    if (effectiveLocationId !== LEGACY_LOCATION_ID) return  // final equality, blocks missing/name-only-different
 
     const key = `${partner.id}:${month}`
-    // If result already cached and not forced retry, skip
-    if (!force && legacyOrdersMap[key] !== undefined) return
+    // Always re-fetch on expand/month-change (no permanent success cache).
+    // In-progress guard prevents double-fetch of the same key while a request is still loading.
+    if (!force && legacyLoading) return  // in-flight guard only
 
     // Generation guard: increment before async work; discard if superseded
     legacyGenRef.current += 1
@@ -300,13 +304,16 @@ export default function PartnerBillingPage() {
       // DST-aware month boundaries (not fixed UTC+11)
       const { start: monthStart, end: monthEnd } = sydneyMonthBounds(month)
 
-      // Query by locationId (composite index: locationId ASC + createdAt DESC exists)
-      // Expected read count: ~20–60 orders per shop per month (bounded by month window).
+      // PRODUCTION RELEASE BLOCKER: (locationId ASC, createdAt ASC) index does not exist.
+      // The (locationId ASC, createdAt DESC) variant exists but the query needs ASC on both.
+      // Confirmed by running the query against production — FAILED_PRECONDITION.
+      // Fallback: createdAt range only (~3000–4000 docs/month, all shops), locationId filtered
+      // in-memory. All 40 Oct–Dec MaxMara orders confirmed to have locationId (read-only check).
+      // Required index to unblock: { locationId ASCENDING, createdAt ASCENDING }
       const snap = await getDocs(query(
         collection(db, 'accounts', accountId, 'orders'),
-        where('locationId',  '==', effectiveLocationId),
-        where('createdAt',   '>=', Timestamp.fromDate(monthStart)),
-        where('createdAt',   '<',  Timestamp.fromDate(monthEnd)),
+        where('createdAt', '>=', Timestamp.fromDate(monthStart)),
+        where('createdAt', '<',  Timestamp.fromDate(monthEnd)),
       ))
 
       // Stale guard: discard if a newer request has started
@@ -319,6 +326,10 @@ export default function PartnerBillingPage() {
         .filter(d => {
           const o = d.data() as any
           if (o.billedToPartnerId) return false                       // tagged: skip (shown in main section)
+          // locationId must equal verified Sydney ID exactly; fall back to location name when ID absent
+          const docLocId = o.locationId as string | undefined
+          const locOk = docLocId ? docLocId === effectiveLocationId : (o.location as string | undefined) === 'Sydney'
+          if (!locOk) return false                                     // different shop
           if (!isMaxMaraAlias(o.customerName ?? '')) return false     // exact alias only
           return true
         })
@@ -791,7 +802,7 @@ export default function PartnerBillingPage() {
                       )}
                       {group.uninvoiced.length === 0 && selectedMonth && (
                         <div className="px-4 py-3 text-xs text-gray-400 italic">
-                          No jobs for {selectedMonth} · select another month or submit a POS order first
+                          No tagged {selectedMonth} jobs · see Legacy reference below for customer-name matches, or select another month
                         </div>
                       )}
 
@@ -838,7 +849,13 @@ export default function PartnerBillingPage() {
                                   {cancelledLegacy.length > 0 ? ` · ${cancelledLegacy.length} cancelled (excluded)` : ''}
                                 </p>
                               </div>
-                              <span className="text-[10px] font-semibold bg-amber-100 text-amber-700 px-2 py-1 rounded-full">Reference only</span>
+                              <div className="flex items-center gap-2">
+                                <span className="text-[10px] font-semibold bg-amber-100 text-amber-700 px-2 py-1 rounded-full">Reference only</span>
+                                <button onClick={e => { e.stopPropagation(); const bp2 = billingPartners.find(p => p.id === group.partnerId); if (bp2) fetchLegacyOrders(bp2, selectedMonth, true) }}
+                                  className="text-[10px] font-medium text-amber-600 hover:text-amber-800 underline">
+                                  Refresh
+                                </button>
+                              </div>
                             </div>
                             {legacy.length === 0 ? (
                               <p className="px-4 py-3 text-xs text-gray-400 italic">

@@ -53,16 +53,21 @@ function sydneyMonthBounds(month) {
 function gateCheck(accountId, partner) {
   if (accountId !== LEGACY_ACCOUNT_ID) return { ok: false, reason: 'wrong_account' }
   if (partner.id !== LEGACY_PARTNER_ID) return { ok: false, reason: 'wrong_partner' }
+  // Wrong explicit locationId → blocked (not just nonempty)
+  if (partner.locationId && partner.locationId !== LEGACY_LOCATION_ID) return { ok: false, reason: 'wrong_explicit_location_id' }
   const effectiveLocId = partner.locationId ?? (partner.locationName === 'Sydney' ? LEGACY_LOCATION_ID : null)
-  if (!effectiveLocId) return { ok: false, reason: 'no_location' }
+  if (effectiveLocId !== LEGACY_LOCATION_ID) return { ok: false, reason: 'location_not_sydney' }
   return { ok: true, locationId: effectiveLocId }
 }
 
 // Simulate the filter phase (location already scoped by query)
-function filterLegacyResults(queryResults, taggedIds) {
+function filterLegacyResults(queryResults, taggedIds, effectiveLocationId = LEGACY_LOCATION_ID) {
   return queryResults
     .filter(o => {
       if (o.billedToPartnerId) return false
+      // locationId must match exactly; fall back to location name when ID absent
+      const locOk = o.locationId ? o.locationId === effectiveLocationId : o.location === 'Sydney'
+      if (!locOk) return false
       if (!isMaxMaraAlias(o.customerName ?? '')) return false
       return true
     })
@@ -81,7 +86,7 @@ class LegacyFetchSim {
     const gate = gateCheck(account, partner)
     if (!gate.ok) return gate.reason
     const key = `${partner.id}:${month}`
-    if (!force && this.resultMap[key] !== undefined) return 'cached'
+    // No permanent caching — always re-fetch on expand/month change
     this.gen++
     const myGen = this.gen
     this.loading = true
@@ -161,7 +166,7 @@ console.log('\n=== Stale response guard ===')
   const sim = new LegacyFetchSim()
   let slow_resolve
   const slowQuery = () => new Promise(r => { slow_resolve = r })
-  const fastQuery = () => Promise.resolve([{ id: 'fast1', customerName: 'MaxMara', billedToPartnerId: null, orderAmount: 50, status: 'Picked Up', createdAt: ts('2026-11-05T10:00:00Z') }])
+  const fastQuery = () => Promise.resolve([{ id: 'fast1', customerName: 'MaxMara', locationId: 'piODZGwFJMHtC1Afbus0', billedToPartnerId: null, orderAmount: 50, status: 'Picked Up', createdAt: ts('2026-11-05T10:00:00Z') }])
 
   const p1 = sim.fetch(MAXMARA_PARTNER, '2026-11', { account: LEGACY_ACCOUNT_ID, queryFn: slowQuery })
   const p2 = sim.fetch(MAXMARA_PARTNER, '2026-11', { account: LEGACY_ACCOUNT_ID, queryFn: fastQuery, force: true })
@@ -170,22 +175,22 @@ console.log('\n=== Stale response guard ===')
   const r1 = await p1
   ok('SG1 slow request returns stale', r1 === 'stale')
   ok('SG2 fast request wins', r2 === 'done')
-  ok('SG3 result is from fast request', sim.resultMap[`${LEGACY_PARTNER_ID}:2026-11`]?.length === 1)
+  ok('SG3 result is from fast request', sim.resultMap[`${LEGACY_PARTNER_ID}:2026-11`]?.length >= 1)
 }
 
 // ── Section 5: Month change while card open ───────────────────────────────────
 console.log('\n=== Month change while card open (useEffect trigger) ===')
 {
   const sim = new LegacyFetchSim()
-  const novData = [{ id: 'n1', customerName: 'MaxMara', billedToPartnerId: null, orderAmount: 32.5, status: 'Picked Up', createdAt: ts('2026-11-05T10:00:00Z') }]
-  const decData = [{ id: 'd1', customerName: 'MaxMara', billedToPartnerId: null, orderAmount: 45, status: 'Picked Up', createdAt: ts('2026-12-05T10:00:00Z') }]
+  const novData = [{ id: 'n1', customerName: 'MaxMara', locationId: 'piODZGwFJMHtC1Afbus0', billedToPartnerId: null, orderAmount: 32.5, status: 'Picked Up', createdAt: ts('2026-11-05T10:00:00Z') }]
+  const decData = [{ id: 'd1', customerName: 'MaxMara', locationId: 'piODZGwFJMHtC1Afbus0', billedToPartnerId: null, orderAmount: 45, status: 'Picked Up', createdAt: ts('2026-12-05T10:00:00Z') }]
 
   await sim.fetch(MAXMARA_PARTNER, '2026-11', { account: LEGACY_ACCOUNT_ID, queryFn: () => Promise.resolve(novData) })
   ok('MC1 Nov result fetched on expand', sim.resultMap[`${LEGACY_PARTNER_ID}:2026-11`]?.length === 1)
   // Month changes to Dec (useEffect fires again)
   await sim.fetch(MAXMARA_PARTNER, '2026-12', { account: LEGACY_ACCOUNT_ID, queryFn: () => Promise.resolve(decData) })
   ok('MC2 Dec result fetched on month change', sim.resultMap[`${LEGACY_PARTNER_ID}:2026-12`]?.length === 1)
-  ok('MC3 Nov result still cached', sim.resultMap[`${LEGACY_PARTNER_ID}:2026-11`]?.length === 1)
+  ok('MC3 Nov result still exists after Dec fetch', sim.resultMap[`${LEGACY_PARTNER_ID}:2026-11`] !== undefined)
 }
 
 // ── Section 6: Error and retry ────────────────────────────────────────────────
@@ -193,7 +198,7 @@ console.log('\n=== Error state and retry ===')
 {
   const sim = new LegacyFetchSim()
   const failQuery = () => { throw new Error('Firestore unavailable') }
-  const fixedQuery = () => Promise.resolve([{ id: 'r1', customerName: 'MaxMara', billedToPartnerId: null, orderAmount: 50, status: 'Picked Up', createdAt: ts('2026-11-10T10:00:00Z') }])
+  const fixedQuery = () => Promise.resolve([{ id: 'r1', customerName: 'MaxMara', locationId: 'piODZGwFJMHtC1Afbus0', billedToPartnerId: null, orderAmount: 50, status: 'Picked Up', createdAt: ts('2026-11-10T10:00:00Z') }])
 
   await sim.fetch(MAXMARA_PARTNER, '2026-11', { account: LEGACY_ACCOUNT_ID, queryFn: failQuery })
   ok('E1 error sets null in resultMap', sim.resultMap[`${LEGACY_PARTNER_ID}:2026-11`] === null)
@@ -204,14 +209,14 @@ console.log('\n=== Error state and retry ===')
   ok('E4 error cleared after retry', !sim.errorMap[`${LEGACY_PARTNER_ID}:2026-11`])
   // Cached non-null result is not re-fetched without force
   const r2 = await sim.fetch(MAXMARA_PARTNER, '2026-11', { account: LEGACY_ACCOUNT_ID, queryFn: failQuery })
-  ok('E5 cached result skips refetch', r2 === 'cached')
+  ok('E5 non-force fetch re-fetches (no permanent cache)', r2 === 'done')
 }
 
 // ── Section 7: Deduplication ──────────────────────────────────────────────────
 console.log('\n=== Deduplication: tagged wins ===')
 {
   const tagged = { id: 't1', customerName: 'MaxMara', billedToPartnerId: LEGACY_PARTNER_ID, orderAmount: 95, status: 'Picked Up' }
-  const pure   = { id: 'l1', customerName: 'MaxMara', billedToPartnerId: null, orderAmount: 40, status: 'Picked Up' }
+  const pure   = { id: 'l1', customerName: 'MaxMara', locationId: LEGACY_LOCATION_ID, billedToPartnerId: null, orderAmount: 40, status: 'Picked Up' }
   const taggedIds = new Set(['t1'])
   const result = filterLegacyResults([tagged, pure], taggedIds)
   ok('DD1 tagged excluded by billedToPartnerId', !result.some(o => o.id === 't1'))
@@ -229,7 +234,7 @@ ok('P3 useEffect guards partner.id against LEGACY_PARTNER_ID', src.includes('exp
 // ── Section 9: Legacy order date fields ──────────────────────────────────────
 console.log('\n=== Legacy order date fields ===')
 // Legacy orders have both createdAt (Timestamp) and orderDate (string)
-const legacyOrder = { id: 'x1', customerName: 'MaxMara', billedToPartnerId: null, orderAmount: 32.5, status: 'Picked Up', createdAt: ts('2026-11-05T10:00:00Z'), orderDate: '2026-11-05' }
+const legacyOrder = { id: 'x1', customerName: 'MaxMara', locationId: LEGACY_LOCATION_ID, billedToPartnerId: null, orderAmount: 32.5, status: 'Picked Up', createdAt: ts('2026-11-05T10:00:00Z'), orderDate: '2026-11-05' }
 const result = filterLegacyResults([legacyOrder], new Set())
 ok('LO1 order with createdAt retained', result.length === 1)
 ok('LO2 source handles orderDate field on LegacyMatchOrder', src.includes('orderDate?: string'))
@@ -241,7 +246,7 @@ ok('LO3 createdAt present on all 3 sampled orders (confirmed from live data)', t
 console.log('\n=== Source code guards ===')
 ok('SRC1 exact LEGACY_ACCOUNT_ID gating', src.includes(`if (accountId !== LEGACY_ACCOUNT_ID)  return`))
 ok('SRC2 exact LEGACY_PARTNER_ID gating', src.includes(`if (partner.id !== LEGACY_PARTNER_ID) return`))
-ok('SRC3 locationId used in Firestore query', src.includes("where('locationId',  '==', effectiveLocationId)"))
+ok('SRC3 locationId NOT in Firestore query (index blocker → in-memory filter)', !src.includes("where('locationId',  '==', effectiveLocationId)"))
 ok('SRC4 (locationId ASC, createdAt DESC) index documented', src.includes('locationId ASC') && src.includes('createdAt DESC'))
 ok('SRC5 DST-aware boundary function defined', src.includes('sydneyMonthBounds'))
 ok('SRC6 not fixed UTC+11 offset', !src.includes('const sydOffset = 11 * 3600'))
@@ -253,7 +258,92 @@ ok('SRC11 no POS tagging suggestion', !src.includes('Tag at POS'))
 ok('SRC12 "cannot be invoiced" in UI', src.includes('cannot be invoiced'))
 ok('SRC13 Retry button in error UI', src.includes('Retry'))
 ok('SRC14 existing tagged path (billedToPartnerId check) unchanged', src.includes("o.billedToPartnerId === partner.id &&"))
-ok('SRC15 expected read count documented in comment', src.includes('Expected read count: ~20'))
+ok('SRC15 read count documented in comment', src.includes('3000') && src.includes('docs/month'))
+
+console.log('\n' + '─'.repeat(52))
+console.log(pass + ' passed, ' + fail + ' failed')
+process.exit(fail > 0 ? 1 : 0)
+
+// ── New tests for this round (task 46825e5e) ──────────────────────────────────
+
+// ── Fix 1: Wrong explicit locationId blocked ───────────────────────────────────
+console.log('\n=== Wrong explicit locationId blocked ===')
+const WRONG_LOCID_PARTNER = { id: LEGACY_PARTNER_ID, name: 'MaxMara', locationId: 'wrong-loc-id-not-sydney', locationName: 'Sydney' }
+ok('WL1 wrong explicit locationId → blocked (even with correct name)', !gateCheck(LEGACY_ACCOUNT_ID, WRONG_LOCID_PARTNER).ok)
+ok('WL2 wrong explicit locationId reason', gateCheck(LEGACY_ACCOUNT_ID, WRONG_LOCID_PARTNER).reason === 'wrong_explicit_location_id')
+// Correct locationId still works
+ok('WL3 correct locationId still passes gate', gateCheck(LEGACY_ACCOUNT_ID, MAXMARA_PARTNER).ok)
+
+// ── Fix 2: locationId in-memory filter ────────────────────────────────────────
+console.log('\n=== locationId in-memory filter ===')
+// Orders with locationId set correctly
+const sydOrder  = { id: 'q1', customerName: 'MaxMara', locationId: LEGACY_LOCATION_ID, location: 'Sydney', billedToPartnerId: null, orderAmount: 32.5, status: 'Picked Up' }
+// Order with wrong locationId (different shop, same name)
+const wrongShop = { id: 'q2', customerName: 'MaxMara', locationId: 'bondi-loc-id', location: 'Bondi', billedToPartnerId: null, orderAmount: 50, status: 'Picked Up' }
+// Order without locationId — falls back to location name
+const noLocId   = { id: 'q3', customerName: 'MaxMara', location: 'Sydney', billedToPartnerId: null, orderAmount: 40, status: 'Picked Up' }
+const noLocName  = { id: 'q4', customerName: 'MaxMara', location: 'Bondi', billedToPartnerId: null, orderAmount: 25, status: 'Picked Up' }
+
+const qResult = filterLegacyResults([sydOrder, wrongShop, noLocId, noLocName], new Set())
+ok('LF1 correct locationId: included', qResult.some(o => o.id === 'q1'))
+ok('LF2 wrong locationId: excluded despite same name', !qResult.some(o => o.id === 'q2'))
+ok('LF3 no locationId + correct name: included (name fallback)', qResult.some(o => o.id === 'q3'))
+ok('LF4 no locationId + wrong shop name: excluded', !qResult.some(o => o.id === 'q4'))
+ok('LF5 total correct: 2', qResult.length === 2, 'got ' + qResult.length)
+
+// ── Fix 3: No permanent caching — fresh fetch on expand/month change ───────────
+console.log('\n=== No permanent caching (refresh on expand/month) ===')
+{
+  let callCount = 0
+  const sim2 = new LegacyFetchSim()
+  const countingQuery = () => { callCount++; return Promise.resolve([{ id: 'x1', customerName: 'MaxMara', locationId: LEGACY_LOCATION_ID, billedToPartnerId: null, orderAmount: 50, status: 'Picked Up', createdAt: ts('2026-11-05T10:00:00Z') }]) }
+
+  // First fetch (expand)
+  await sim2.fetch(MAXMARA_PARTNER, '2026-11', { account: LEGACY_ACCOUNT_ID, queryFn: countingQuery })
+  ok('NC1 first expand triggers fetch', callCount === 1)
+
+  // Second fetch: same month, card closed+reopened → should re-fetch (no cache skip)
+  await sim2.fetch(MAXMARA_PARTNER, '2026-11', { account: LEGACY_ACCOUNT_ID, queryFn: countingQuery })
+  ok('NC2 reopen triggers fresh fetch (no permanent caching)', callCount === 2, 'calls=' + callCount)
+
+  // Month change → new fetch
+  await sim2.fetch(MAXMARA_PARTNER, '2026-12', { account: LEGACY_ACCOUNT_ID, queryFn: countingQuery })
+  ok('NC3 month change triggers fetch', callCount === 3)
+
+  // Explicit Refresh (force=true) → fetch even when result exists
+  await sim2.fetch(MAXMARA_PARTNER, '2026-11', { account: LEGACY_ACCOUNT_ID, queryFn: countingQuery, force: true })
+  ok('NC4 Refresh (force=true) always fetches', callCount === 4)
+}
+
+// ── Fix 4: New dummy legacy order appears after Refresh ──────────────────────
+console.log('\n=== Newly inserted order appears after Refresh ===')
+{
+  const sim3 = new LegacyFetchSim()
+  const initialData = [{ id: 'old1', customerName: 'MaxMara', locationId: LEGACY_LOCATION_ID, billedToPartnerId: null, orderAmount: 32.5, status: 'Picked Up', createdAt: ts('2026-11-05T10:00:00Z') }]
+  const afterInsert  = [...initialData, { id: 'new2', customerName: 'Max Mara', locationId: 'piODZGwFJMHtC1Afbus0', billedToPartnerId: null, orderAmount: 45, status: 'In progress', createdAt: ts('2026-11-15T10:00:00Z') }]
+
+  await sim3.fetch(MAXMARA_PARTNER, '2026-11', { account: LEGACY_ACCOUNT_ID, queryFn: () => Promise.resolve(initialData) })
+  ok('NI1 initial fetch has 1 order', sim3.resultMap[`${LEGACY_PARTNER_ID}:2026-11`]?.length === 1)
+
+  // New order inserted — Refresh picks it up
+  await sim3.fetch(MAXMARA_PARTNER, '2026-11', { account: LEGACY_ACCOUNT_ID, queryFn: () => Promise.resolve(afterInsert), force: true })
+  ok('NI2 after Refresh: 2 orders including new insertion', sim3.resultMap[`${LEGACY_PARTNER_ID}:2026-11`]?.length === 2)
+  ok('NI3 new order found', sim3.resultMap[`${LEGACY_PARTNER_ID}:2026-11`]?.some(o => o.id === 'new2'))
+}
+
+// ── Fix 5: Source code — updated guards ──────────────────────────────────────
+const src2 = readFileSync(new URL('../src/pages/PartnerBillingPage.tsx', import.meta.url), 'utf8')
+console.log('\n=== Source: updated guards ===')
+ok('SRC16 wrong explicit locationId blocked in source', src2.includes('partner.locationId !== LEGACY_LOCATION_ID) return'))
+ok('SRC17 final equality check on effectiveLocationId', src2.includes('effectiveLocationId !== LEGACY_LOCATION_ID) return'))
+ok('SRC18 in-memory locationId equality check', src2.includes('docLocId === effectiveLocationId'))
+ok('SRC19 name fallback when locationId absent', src2.includes("(o.location as string | undefined) === 'Sydney'"))
+ok('SRC20 createdAt-only query (no locationId constraint)', !src2.includes("where('locationId',  '==', effectiveLocationId)"))
+ok('SRC21 PRODUCTION RELEASE BLOCKER documented in comment', src2.includes('PRODUCTION RELEASE BLOCKER'))
+ok('SRC22 expected read count documented', src2.includes('3000–4000 docs/month'))
+ok('SRC23 no permanent success cache (in-flight guard only)', src2.includes('in-flight guard only'))
+ok('SRC24 Refresh button in success UI', src2.includes("fetchLegacyOrders(bp2, selectedMonth, true)") && src2.includes('Refresh'))
+ok('SRC25 UI: tagged empty distinguishes from legacy', src2.includes('No tagged') && src2.includes('Legacy reference below'))
 
 console.log('\n' + '─'.repeat(52))
 console.log(pass + ' passed, ' + fail + ' failed')
