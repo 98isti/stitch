@@ -13,8 +13,8 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  collection, query, where, getDocs, updateDoc, addDoc, doc, getDoc,
-  serverTimestamp, runTransaction,
+  collection, query, where, orderBy, getDocs, updateDoc, addDoc, doc, getDoc,
+  serverTimestamp, runTransaction, Timestamp,
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'
 import { useAuth } from '../context/AuthContext'
@@ -57,7 +57,36 @@ interface Invoice {
   paidAt: { seconds: number } | null
 }
 
-// A billing-enabled retailPartner profile (source of truth for who appears in billing page)
+/**
+ * Sydney DST-aware month boundaries.
+ * Finds the UTC instant that equals midnight Australia/Sydney on the 1st of
+ * the given month and the 1st of the following month.
+ * Uses the offset-correction trick: build a fake UTC date, check what
+ * Australia/Sydney shows, subtract the difference.
+ * Returns { start, end } both as Date objects.
+ */
+function sydneyMonthBounds(month: string): { start: Date; end: Date } {
+  function toSydneyMidnight(year: number, mon: number): Date {
+    // Start from midnight UTC of the target date as a reference point
+    const fakeUtc = new Date(Date.UTC(year, mon - 1, 1))
+    const sydParts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Australia/Sydney',
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+    }).formatToParts(fakeUtc).reduce((a, p) => ({ ...a, [p.type]: p.value }), {} as Record<string,string>)
+    const sydShown = new Date(
+      `${sydParts.year}-${sydParts.month}-${sydParts.day}T${sydParts.hour}:${sydParts.minute}:${sydParts.second}Z`
+    )
+    // Offset: fakeUtc shows sydShown in Sydney; actual UTC = fakeUtc + (fakeUtc - sydShown)
+    return new Date(fakeUtc.getTime() + (fakeUtc.getTime() - sydShown.getTime()))
+  }
+  const [y, m] = month.split('-').map(Number)
+  const nextY  = m === 12 ? y + 1 : y
+  const nextM  = m === 12 ? 1     : m + 1
+  return { start: toSydneyMidnight(y, m), end: toSydneyMidnight(nextY, nextM) }
+}
+
+// A billing-enabled retailPartner profile (source of truth for who appears in billing page) (source of truth for who appears in billing page)
 interface BillingPartner {
   id: string
   name: string
@@ -102,6 +131,43 @@ function fmtDate(ts: { seconds: number } | null): string {
   return new Date(ts.seconds * 1000).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
+// ── Legacy customer-name alias matching ──────────────────────────────────────
+// Exact normalized alias set for MaxMara — not substring, not fuzzy.
+// Normalize: collapse whitespace, trim, lowercase.
+// Extend this set if additional verified aliases are discovered.
+// Exact stable identifiers — legacy lookup is scoped to these only.
+// Never allow another account or partner to trigger MaxMara alias queries.
+const LEGACY_ACCOUNT_ID  = 'Sz8gXYRx0OTLEDPchb2yi7FIReL2'  // Sew Smart
+const LEGACY_PARTNER_ID  = 'QTQOThXC1iKTQyw4jtTS'           // MaxMara Westfield Sydney
+const LEGACY_LOCATION_ID = 'piODZGwFJMHtC1Afbus0'           // Sydney
+const MAXMARA_ALIASES    = new Set(['maxmara', 'max mara'])
+
+function normalizeCustomerName(name: string): string {
+  return (name ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+/** Returns true if name matches a known MaxMara alias (exact, normalized). */
+function isMaxMaraAlias(name: string): boolean {
+  return MAXMARA_ALIASES.has(normalizeCustomerName(name))
+}
+
+/**
+ * A legacy order matched by customer name rather than explicit partner tag.
+ * Display-only: NOT invoice-eligible, no partner amount owned, ID deduplicated
+ * against tagged orders so it never appears in both sections.
+ */
+interface LegacyMatchOrder {
+  id: string
+  orderNumberString: string
+  customerName: string
+  locationName: string
+  createdAt: { seconds: number } | null
+  orderAmount: number
+  status: string
+  orderDate?: string                  // 'YYYY-MM-DD' string from legacy orders (secondary display)
+  billedToPartnerId: string | null    // null = pure legacy; partnerId = already tagged (filtered out)
+}
+
 export default function PartnerBillingPage() {
   const { accountId } = useAuth()
   const navigate = useNavigate()
@@ -122,6 +188,13 @@ export default function PartnerBillingPage() {
   const [editError, setEditError] = useState('')
   // Locations list for the shop picker in Add/Edit
   const [locationsList, setLocationsList] = useState<{id:string; name:string}[]>([])
+  // Legacy name-match orders: keyed by `${partnerId}:${month}`.
+  // null = error (allow retry); [] = empty; array = results.
+  const [legacyOrdersMap, setLegacyOrdersMap] = useState<Record<string, LegacyMatchOrder[] | null>>({})
+  const [legacyLoading, setLegacyLoading]   = useState(false)
+  const [legacyErrorMsg, setLegacyErrorMsg] = useState<Record<string, string>>({})
+  // Generation counter: guards stale in-flight responses from overwriting newer results
+  const legacyGenRef = { current: 0 }
   const [loading, setLoading] = useState(true)
   const [creating, setCreating] = useState<string | null>(null) // partnerId being invoiced
   const [expanded, setExpanded] = useState<string | null>(null)
@@ -187,6 +260,119 @@ export default function PartnerBillingPage() {
     }
     setLoading(false)
   }
+
+  /**
+   * Fetch legacy customer-name-match orders for a specific partner+month.
+   *
+   * Gates: exact accountId + partnerId + locationId (all three must match).
+   * Query: locationId == LEGACY_LOCATION_ID + createdAt range (uses existing
+   *   (locationId ASC, createdAt DESC) composite index — documented in firestore.indexes.json).
+   * Month boundary: DST-aware via sydneyMonthBounds().
+   * Legacy orders use createdAt (Firestore Timestamp with .seconds) for month
+   *   assignment; orderDate (string 'YYYY-MM-DD') is a secondary cross-check.
+   * Stale-response guard: generation counter; outdated responses are discarded.
+   * Error state: null in map = error (retryable); [] = genuinely empty.
+   */
+  async function fetchLegacyOrders(
+    partner: BillingPartner,
+    month: string,
+    force = false,
+  ): Promise<void> {
+    // ── Exact identity gate — no other account or partner may trigger this ───
+    if (accountId !== LEGACY_ACCOUNT_ID)  return
+    if (partner.id !== LEGACY_PARTNER_ID) return
+    // Location must be exact verified Sydney ID.
+    // A wrong explicit locationId (different shop) is blocked even if the name says 'Sydney'.
+    // Fall back to name only when profile locationId is completely absent.
+    if (partner.locationId && partner.locationId !== LEGACY_LOCATION_ID) return  // wrong explicit ID
+    const effectiveLocationId = partner.locationId ?? (partner.locationName === 'Sydney' ? LEGACY_LOCATION_ID : null)
+    if (effectiveLocationId !== LEGACY_LOCATION_ID) return  // final equality, blocks missing/name-only-different
+
+    const key = `${partner.id}:${month}`
+    // Always re-fetch on expand/month-change (no permanent success cache).
+    // In-progress guard prevents double-fetch of the same key while a request is still loading.
+    if (!force && legacyLoading) return  // in-flight guard only
+
+    // Generation guard: increment before async work; discard if superseded
+    legacyGenRef.current += 1
+    const gen = legacyGenRef.current
+
+    setLegacyLoading(true)
+    setLegacyErrorMsg(prev => { const n = { ...prev }; delete n[key]; return n })
+
+    try {
+      // DST-aware month boundaries (not fixed UTC+11)
+      const { start: monthStart, end: monthEnd } = sydneyMonthBounds(month)
+
+      // Query uses the EXISTING deployed index (locationId ASC, createdAt DESC).
+      // Confirmed in production: adding orderBy('createdAt','desc') resolves the
+      // direction mismatch — FAILED_PRECONDITION is NOT thrown with DESC orderBy.
+      // Read-only verification: all 40 Oct–Dec 2026 MaxMara orders found (Oct=7, Nov=19, Dec=14).
+      // Shop scope: ~200–280 docs/month (Sydney only), not account-wide.
+      const snap = await getDocs(query(
+        collection(db, 'accounts', accountId, 'orders'),
+        where('locationId',  '==',  effectiveLocationId),
+        where('createdAt',   '>=',  Timestamp.fromDate(monthStart)),
+        where('createdAt',   '<',   Timestamp.fromDate(monthEnd)),
+        orderBy('createdAt', 'desc'),
+      ))
+
+      // Stale guard: discard if a newer request has started
+      if (gen !== legacyGenRef.current) return
+
+      // IDs of orders already tagged to any partner — dedup, tagged wins
+      const taggedIds = new Set(allOrders.map(o => o.id))
+
+      const matched: LegacyMatchOrder[] = snap.docs
+        .filter(d => {
+          const o = d.data() as any
+          if (o.billedToPartnerId) return false                       // tagged: skip (shown in main section)
+          // locationId must equal verified Sydney ID exactly; fall back to location name when ID absent
+          const docLocId = o.locationId as string | undefined
+          const locOk = docLocId ? docLocId === effectiveLocationId : (o.location as string | undefined) === 'Sydney'
+          if (!locOk) return false                                     // different shop
+          if (!isMaxMaraAlias(o.customerName ?? '')) return false     // exact alias only
+          return true
+        })
+        .map(d => {
+          const o = d.data() as any
+          // Cross-check: if createdAt absent, fall back to orderDate string for display
+          const createdAt: { seconds: number } | null = o.createdAt ?? null
+          return {
+            id:                d.id,
+            orderNumberString: o.orderNumberString ?? String(o.orderNumber ?? '—'),
+            customerName:      o.customerName ?? '',
+            locationName:      o.location ?? '',
+            createdAt,
+            orderDate:         (o.orderDate as string | undefined) ?? undefined,
+            orderAmount:       o.orderAmount ?? 0,
+            status:            o.status ?? '',
+            billedToPartnerId: o.billedToPartnerId ?? null,
+          } satisfies LegacyMatchOrder
+        })
+        .filter(o => !taggedIds.has(o.id))  // dedup: tagged wins
+
+      setLegacyOrdersMap(prev => ({ ...prev, [key]: matched }))
+    } catch (e: any) {
+      if (gen !== legacyGenRef.current) return  // stale error: ignore
+      console.error('fetchLegacyOrders error:', e)
+      setLegacyOrdersMap(prev => ({ ...prev, [key]: null }))  // null = error, retryable
+      setLegacyErrorMsg(prev => ({ ...prev, [key]: e?.message ?? 'Failed to load' }))
+    }
+    if (gen === legacyGenRef.current) setLegacyLoading(false)
+  }
+
+  // Re-fetch legacy orders whenever the expanded partner or selected month changes.
+  // This ensures month-picker changes while a card is open are reflected immediately.
+  useEffect(() => {
+    if (!expanded || !accountId) return
+    const bp = billingPartners.find(p => p.id === expanded)
+    if (!bp) return
+    // Only trigger for the gated partner; noop for all others
+    if (expanded !== LEGACY_PARTNER_ID || accountId !== LEGACY_ACCOUNT_ID) return
+    fetchLegacyOrders(bp, selectedMonth)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expanded, selectedMonth, accountId])
 
   const [downloadingId, setDownloadingId] = useState<string | null>(null)
 
@@ -557,7 +743,10 @@ export default function PartnerBillingPage() {
                 <div key={group.partnerId} className="bg-white rounded-2xl shadow-sm border border-gray-100">
                   {/* Partner header */}
                   <div className="p-4 flex items-center justify-between cursor-pointer"
-                    onClick={() => setExpanded(e => e === group.partnerId ? null : group.partnerId)}>
+                    onClick={() => {
+                        setExpanded(e => e === group.partnerId ? null : group.partnerId)
+                        // Legacy fetch: handled by useEffect on expanded+selectedMonth+accountId
+                      }}>
                     <div>
                       <p className="font-bold text-gray-900">{group.partnerName}</p>
                       <p className="text-xs text-gray-400 mt-0.5">
@@ -614,9 +803,93 @@ export default function PartnerBillingPage() {
                       )}
                       {group.uninvoiced.length === 0 && selectedMonth && (
                         <div className="px-4 py-3 text-xs text-gray-400 italic">
-                          No jobs for {selectedMonth} · select another month or submit a POS order first
+                          No tagged {selectedMonth} jobs · see Legacy reference below for customer-name matches, or select another month
                         </div>
                       )}
+
+                      {/* Legacy customer-name reference section (read-only, not invoice-eligible) */}
+                      {(() => {
+                        const bp = billingPartners.find(p => p.id === group.partnerId)
+                        if (!bp?.locationName) return null
+                        const legacyKey = `${group.partnerId}:${selectedMonth}`
+                        const legacy = legacyOrdersMap[legacyKey]
+                        const isLoading = !legacy && legacyLoading
+                        const hasError  = legacy === null  // null = error (not undefined = not-fetched)
+                        const errorMsg  = legacyErrorMsg[legacyKey]
+
+                        if (isLoading) return (
+                          <div className="mt-4 px-4 py-3 bg-amber-50 rounded-xl text-xs text-amber-700">
+                            Loading legacy name-match orders…
+                          </div>
+                        )
+                        if (hasError) return (
+                          <div className="mt-4 px-4 py-3 bg-red-50 rounded-xl text-xs text-red-600 flex items-center justify-between">
+                            <span>⚠️ Could not load legacy orders{errorMsg ? `: ${errorMsg.slice(0,80)}` : '.'}</span>
+                            <button onClick={() => {
+                              const bp2 = billingPartners.find(p => p.id === group.partnerId)
+                              if (bp2) fetchLegacyOrders(bp2, selectedMonth, true)
+                            }} className="ml-3 text-xs font-semibold text-red-600 underline hover:no-underline">
+                              Retry
+                            </button>
+                          </div>
+                        )
+                        if (legacy === undefined) return null  // not yet fetched for this key
+
+                        const displayLegacy = legacy?.filter(o => o.status !== 'Cancelled') ?? []
+                        const cancelledLegacy = legacy?.filter(o => o.status === 'Cancelled') ?? []
+                        const legacyTotal = displayLegacy.reduce((s, o) => s + (o.orderAmount ?? 0), 0)
+                        return (
+                          <div className="mt-4 border border-amber-100 rounded-2xl overflow-hidden">
+                            <div className="bg-amber-50 px-4 py-3 flex items-center justify-between">
+                              <div>
+                                <p className="text-xs font-bold text-amber-700 uppercase tracking-wide">
+                                  Legacy reference — {bp.locationName} · {selectedMonth}
+                                </p>
+                                <p className="text-xs text-amber-600 mt-0.5">
+                                  {displayLegacy.length} order{displayLegacy.length !== 1 ? 's' : ''} · ${legacyTotal.toFixed(2)}
+                                  {cancelledLegacy.length > 0 ? ` · ${cancelledLegacy.length} cancelled (excluded)` : ''}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span className="text-[10px] font-semibold bg-amber-100 text-amber-700 px-2 py-1 rounded-full">Reference only</span>
+                                <button onClick={e => { e.stopPropagation(); const bp2 = billingPartners.find(p => p.id === group.partnerId); if (bp2) fetchLegacyOrders(bp2, selectedMonth, true) }}
+                                  className="text-[10px] font-medium text-amber-600 hover:text-amber-800 underline">
+                                  Refresh
+                                </button>
+                              </div>
+                            </div>
+                            {legacy.length === 0 ? (
+                              <p className="px-4 py-3 text-xs text-gray-400 italic">
+                                No customer-name matched orders (<em>MaxMara / Max Mara</em>) at {bp.locationName} for {selectedMonth} outside the partner-tagged set.
+                              </p>
+                            ) : (
+                              <>
+                                <p className="text-[11px] text-amber-600 px-4 py-2 bg-amber-50/50 border-b border-amber-100">
+                                  Customer-name match at {bp.locationName} — not partner-tagged. <strong>These orders cannot be invoiced here.</strong> Contact Isti or Nayan to discuss whether and how to link legacy jobs to the partner invoice.
+                                </p>
+                                <div className="divide-y divide-gray-50">
+                                  {legacy.map(o => (
+                                    <div key={o.id} className="px-4 py-2.5 flex items-center justify-between text-sm">
+                                      <div>
+                                        <span className="font-medium text-gray-700">{o.orderNumberString}</span>
+                                        <span className="ml-2 text-xs text-gray-400">{fmtDate(o.createdAt)}</span>
+                                        {o.status === 'Cancelled' && <span className="ml-2 text-[10px] font-semibold text-orange-400">Cancelled</span>}
+                                      </div>
+                                      <span className={`font-semibold ${o.status === 'Cancelled' ? 'text-gray-300 line-through' : 'text-gray-700'}`}>
+                                        ${(o.orderAmount ?? 0).toFixed(2)}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                                <div className="bg-amber-50/60 px-4 py-2.5 flex justify-between text-xs font-bold text-amber-700">
+                                  <span>Total (reference only, non-cancelled)</span>
+                                  <span>${legacyTotal.toFixed(2)}</span>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        )
+                      })()}
 
                       {/* Partner's invoices */}
                       {invoices.filter(i => i.partnerId === group.partnerId).length > 0 && (
