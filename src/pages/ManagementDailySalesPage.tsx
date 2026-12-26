@@ -20,6 +20,7 @@ interface DaySummary {
   date: string
   cash: number
   card: number
+  other: number
   total: number
 }
 
@@ -58,24 +59,26 @@ export default function ManagementDailySalesPage() {
       ? payments
       : payments.filter(p => p.location === selectedLocation)
 
-    const map: Record<string, { cash: number; card: number }> = {}
+    const map: Record<string, { cash: number; card: number; other: number }> = {}
     filtered.forEach(p => {
       const date = p.paidDate ?? ''
       if (!date) return
-      if (!map[date]) map[date] = { cash: 0, card: 0 }
+      if (!map[date]) map[date] = { cash: 0, card: 0, other: 0 }
       const method = (p.method ?? '').toLowerCase()
       if (method === 'cash') map[date].cash += p.amount ?? 0
+      else if (method === 'retail partner') map[date].other += p.amount ?? 0
       else map[date].card += p.amount ?? 0
     })
 
     return Object.entries(map)
-      .map(([date, { cash, card }]) => ({ date, cash, card, total: cash + card }))
+      .map(([date, v]) => ({ date, cash: v.cash, card: v.card, other: v.other, total: v.cash + v.card + v.other }))
       .sort((a, b) => b.date.localeCompare(a.date))
   }, [payments, selectedLocation])
 
   const grandTotal = rows.reduce((s, r) => s + r.total, 0)
   const grandCash  = rows.reduce((s, r) => s + r.cash, 0)
   const grandCard  = rows.reduce((s, r) => s + r.card, 0)
+  const grandOther = rows.reduce((s, r) => s + (r.other ?? 0), 0)
 
   return (
     <div className="flex flex-col h-full bg-gray-50">
@@ -124,7 +127,7 @@ export default function ManagementDailySalesPage() {
                     <div>
                       <p className="text-sm font-semibold text-gray-900">{dayDate}</p>
                       <p className="text-xs text-gray-400 mt-0.5">
-                        Cash {fmt(row.cash)} · Card {fmt(row.card)}
+                        Cash {fmt(row.cash)} · Card {fmt(row.card)}{row.other ? ` · Other ${fmt(row.other)}` : ''}
                       </p>
                     </div>
                     <p className="text-base font-bold text-gray-900">{fmt(row.total)}</p>
@@ -136,7 +139,7 @@ export default function ManagementDailySalesPage() {
               <div className="bg-navy/5 rounded-xl px-4 py-3 border border-navy/10 flex items-center justify-between mt-2">
                 <div>
                   <p className="text-sm font-bold text-navy">30-Day Total</p>
-                  <p className="text-xs text-gray-500 mt-0.5">Cash {fmt(grandCash)} · Card {fmt(grandCard)}</p>
+                  <p className="text-xs text-gray-500 mt-0.5">Cash {fmt(grandCash)} · Card {fmt(grandCard)}{grandOther > 0 ? ` · Other ${fmt(grandOther)}` : ''}</p>
                 </div>
                 <p className="text-lg font-bold text-navy">{fmt(grandTotal)}</p>
               </div>

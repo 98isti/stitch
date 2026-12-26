@@ -141,7 +141,9 @@ export default function PartnerBillingPage() {
   const groups = useMemo<PartnerGroup[]>(() => {
     return billingPartners.map(partner => {
       const uninvoiced = allOrders.filter(o =>
-        o.billedToPartnerId === partner.id && isOrderEligibleForMonth(o, selectedMonth)
+        o.billedToPartnerId === partner.id &&
+        isOrderEligibleForMonth(o, selectedMonth) &&
+        o.status !== 'Cancelled'   // cancelled jobs must not enter invoices
       )
       const invoiced = allOrders.filter(o =>
         o.billedToPartnerId === partner.id && !!o.partnerInvoiceId
