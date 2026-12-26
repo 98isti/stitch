@@ -743,23 +743,46 @@ export default function POSPage() {
     setSavingPartnerOrder(true)
     try {
       const prefix = activeLocation.orderPrefix || activeLocation.name.slice(0,3).toUpperCase()
-      // Stable order ID for idempotent retry (double-click / network retry)
-      let pendingId = sessionStorage.getItem(PARTNER_IDEM_KEY)
-      if (!pendingId) {
-        pendingId = doc(collection(db, 'accounts', accountId, 'orders')).id
-        sessionStorage.setItem(PARTNER_IDEM_KEY, pendingId)
+      const locId   = activeLocation.id
+
+      // Stable order ID: pre-generate once, persist to sessionStorage for retry.
+      // Also store locationId so a shop-switch triggers a fresh ID.
+      const storedRaw    = sessionStorage.getItem(PARTNER_IDEM_KEY)
+      const stored       = storedRaw ? (JSON.parse(storedRaw) as { id: string; locId: string }) : null
+      const pendingId    = (stored && stored.locId === locId) ? stored.id
+        : doc(collection(db, 'accounts', accountId, 'orders')).id
+      if (!stored || stored.locId !== locId) {
+        sessionStorage.setItem(PARTNER_IDEM_KEY, JSON.stringify({ id: pendingId, locId }))
       }
-      // Get next order number
-      const counterRef = doc(db, 'accounts', accountId, 'counters', activeLocation.id)
-      let orderNumber = 'P-1'
+
+      // Pre-generate payment doc ID (deterministic: orderId + suffix)
+      const paymentDocId  = `${pendingId}_retail_partner`
+      const paymentRef    = doc(db, 'accounts', accountId, 'payments', paymentDocId)
+
+      // Use standard orderCounters (same as saveOrder)
+      const counterRef = doc(db, 'accounts', accountId, 'orderCounters', locId)
+      let orderNumber  = ''
+      const roundedTotal = Math.round(total * 100) / 100
+
       await runTransaction(db, async tx => {
-        const counter = await tx.get(counterRef)
-        const next = (counter.exists() ? (counter.data()?.next ?? 1) : 1) as number
-        orderNumber = `${prefix} ${next}`
-        tx.set(counterRef, { next: next + 1 }, { merge: true })
-        const orderRef = doc(db, 'accounts', accountId, 'orders', pendingId!)
+        // ── READS FIRST (all reads before any write) ────────────────────────
+        const orderSnap   = await tx.get(doc(db, 'accounts', accountId, 'orders', pendingId))
+        const counterSnap = await tx.get(counterRef)
+        const paySnap     = await tx.get(paymentRef)
+
+        // Idempotency: if order already committed, return existing number
+        if (orderSnap.exists()) {
+          orderNumber = orderSnap.data()!.orderNumberString ?? orderSnap.data()!.orderNumber ?? 'committed'
+          return  // skip all writes — transaction is a no-op
+        }
+
+        // ── WRITES ──────────────────────────────────────────────────────────
+        const next = counterSnap.exists() ? (counterSnap.data()!.counter as number) + 1 : 1
+        orderNumber = `${prefix}-${String(next).padStart(4, '0')}`
+        tx.set(counterRef, { counter: next })
+
+        const orderRef = doc(db, 'accounts', accountId, 'orders', pendingId)
         // orderId assigned for future reference
-        const roundedTotal = Math.round(total * 100) / 100
         tx.set(orderRef, {
           orderNumberString: orderNumber,
           orderNumber:       next,
@@ -769,11 +792,11 @@ export default function POSPage() {
           pickupDate:        pickupDate?.toLocaleDateString('en-CA') ?? null,
           items:             JSON.stringify(items.map(i => ({ ...i }))),
           orderAmount:       roundedTotal,
-          paidAmount:        0,
-          stillDueAmount:    roundedTotal,
-          isPaid:            false,
-          paymentMethod:     'Partner Account',
+          paidAmount:        0,          // $0 collected from customer
+          stillDueAmount:    0,           // $0 due — settled via partner invoice
+          paymentMethod:     'Retail Partner',
           status:            'In progress',
+          isPaid:            true,          // settled for customer handover
           location:          activeLocation.name,
           locationName:      activeLocation.name,
           locationId:        activeLocation.id,
@@ -795,22 +818,25 @@ export default function POSPage() {
             referralPartnerName:       appliedReferral.partnerName,
           } : {}),
         })
+
+        // Write payment INSIDE the transaction — atomic with the order.
+        // paySnap.exists() check prevents double-write on idempotent retry.
+        if (!paySnap.exists()) {
+          tx.set(paymentRef, {
+            orderId:           pendingId,
+            orderNumberString: orderNumber,
+            customerName,
+            amount:            roundedTotal,
+            method:            'Retail Partner',
+            location:          activeLocation.name,
+            paidBy:            staff?.name ?? '',
+            paidAt:            serverTimestamp(),
+            paidDate:          new Date().toLocaleDateString('en-CA'),
+          })
+        }
       })
 
-      // Write Retail Partner payment ledger entry (amount = what partner owes).
-      // Uses deterministic doc ID based on order ID → idempotent on retry.
-      const partnerPaymentRef = doc(db, 'accounts', accountId!, 'payments', `${pendingId}_retail_partner`)
-      await setDoc(partnerPaymentRef, {
-        orderId:             pendingId,
-        orderNumberString:   orderNumber,
-        customerName,
-        amount:              Math.round(total * 100) / 100,
-        method:              'Retail Partner',
-        location:            activeLocation.name,
-        paidBy:              staff?.name ?? '',
-        paidAt:              serverTimestamp(),
-        paidDate:            new Date().toLocaleDateString('en-CA'),
-      }, { merge: true })
+      // Payment written atomically in the transaction above.
       sessionStorage.removeItem(PARTNER_IDEM_KEY)
 
       // Print labels then customer pickup slip
@@ -866,7 +892,7 @@ export default function POSPage() {
       setSuccess({ orderNumber, total, method: 'Partner Account' })
     } catch (e) {
       console.error('Partner order save failed:', e)
-      // Do NOT clear sessionStorage on failure — preserve stable ID for retry
+      // Do NOT clear sessionStorage on failure — preserve stable ID for retry (same cart/shop)
     }
     setSavingPartnerOrder(false)
   }
