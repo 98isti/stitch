@@ -41,19 +41,20 @@ export default function ReportsPage() {
       collection(db, 'accounts', accountId, 'payments'),
       where('location', '==', activeLocation.name),
     ))).then(snap => {
-      const map: Record<string, { cash: number; card: number }> = {}
+      const map: Record<string, { cash: number; card: number; other: number }> = {}
       snap.docs.forEach(d => {
         const p = d.data()
         const date: string = p.paidDate ?? ''
         if (!date || date < sinceIso) return
-        if (!map[date]) map[date] = { cash: 0, card: 0 }
+        if (!map[date]) map[date] = { cash: 0, card: 0, other: 0 }
         const amount = p.amount ?? 0
         const method = (p.method ?? '').toLowerCase()
         if (method === 'cash') map[date].cash += amount
+        else if (method === 'retail partner') map[date].other += amount
         else map[date].card += amount
       })
       const sorted = Object.entries(map)
-        .map(([date, { cash, card }]) => ({ date, cash, card, total: cash + card }))
+        .map(([date, v]) => ({ date, cash: v.cash, card: v.card, other: v.other ?? 0, total: v.cash + v.card + (v.other ?? 0) }))
         .sort((a, b) => b.date.localeCompare(a.date))
       setRows(sorted)
       setLoading(false)

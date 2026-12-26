@@ -246,6 +246,7 @@ export default function PartnerBillingPage() {
           const data = d.data()!
           if (data.partnerInvoiceId) return false    // already claimed (concurrent create)
           if (!data.createdAt?.seconds) return false // undated: exclude from invoicing
+          if (data.status === 'Cancelled') return false // cancelled orders must not enter invoices
           return orderSydneyMonth(data.createdAt.seconds) === selectedMonth  // must be in billing month
         })
         if (still_eligible.length === 0) {
