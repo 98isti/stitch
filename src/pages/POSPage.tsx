@@ -743,6 +743,12 @@ export default function POSPage() {
     setSavingPartnerOrder(true)
     try {
       const prefix = activeLocation.orderPrefix || activeLocation.name.slice(0,3).toUpperCase()
+      // Stable order ID for idempotent retry (double-click / network retry)
+      let pendingId = sessionStorage.getItem(PARTNER_IDEM_KEY)
+      if (!pendingId) {
+        pendingId = doc(collection(db, 'accounts', accountId, 'orders')).id
+        sessionStorage.setItem(PARTNER_IDEM_KEY, pendingId)
+      }
       // Get next order number
       const counterRef = doc(db, 'accounts', accountId, 'counters', activeLocation.id)
       let orderNumber = 'P-1'
@@ -751,7 +757,7 @@ export default function POSPage() {
         const next = (counter.exists() ? (counter.data()?.next ?? 1) : 1) as number
         orderNumber = `${prefix} ${next}`
         tx.set(counterRef, { next: next + 1 }, { merge: true })
-        const orderRef = doc(collection(db, 'accounts', accountId, 'orders'))
+        const orderRef = doc(db, 'accounts', accountId, 'orders', pendingId!)
         // orderId assigned for future reference
         const roundedTotal = Math.round(total * 100) / 100
         tx.set(orderRef, {
@@ -790,6 +796,23 @@ export default function POSPage() {
           } : {}),
         })
       })
+
+      // Write Retail Partner payment ledger entry (amount = what partner owes).
+      // Uses deterministic doc ID based on order ID → idempotent on retry.
+      const partnerPaymentRef = doc(db, 'accounts', accountId!, 'payments', `${pendingId}_retail_partner`)
+      await setDoc(partnerPaymentRef, {
+        orderId:             pendingId,
+        orderNumberString:   orderNumber,
+        customerName,
+        amount:              Math.round(total * 100) / 100,
+        method:              'Retail Partner',
+        location:            activeLocation.name,
+        paidBy:              staff?.name ?? '',
+        paidAt:              serverTimestamp(),
+        paidDate:            new Date().toLocaleDateString('en-CA'),
+      }, { merge: true })
+      sessionStorage.removeItem(PARTNER_IDEM_KEY)
+
       // Print labels then customer pickup slip
       try {
         await printer.printLabelsForOrder({
@@ -843,6 +866,7 @@ export default function POSPage() {
       setSuccess({ orderNumber, total, method: 'Partner Account' })
     } catch (e) {
       console.error('Partner order save failed:', e)
+      // Do NOT clear sessionStorage on failure — preserve stable ID for retry
     }
     setSavingPartnerOrder(false)
   }
@@ -1233,6 +1257,7 @@ export default function POSPage() {
   // If Firebase commits but client loses connection, the same ID is reused on
   // retry; the transaction finds the existing document and skips all writes.
   const VOUCHER_IDEM_KEY = '__STITCH_VOUCHER_PENDING_ID__'
+  const PARTNER_IDEM_KEY = '__STITCH_PARTNER_PENDING_ID__'
 
   async function handleVoucherPay() {
     if (!accountId || !activeLocation || items.length === 0 || !appliedVoucher || !pickupDate) return
@@ -1975,8 +2000,11 @@ export default function POSPage() {
               {billedToPartner ? (
                 <div className="flex flex-col gap-1">
                   <p className="text-xs text-center text-indigo-600 font-medium truncate">Bill to: {billedToPartner.partnerName} · $0 due from customer</p>
+                  {appliedVoucher && (
+                    <p className="text-xs text-center text-red-500 font-semibold">⚠️ Remove voucher to bill to Retail Partner</p>
+                  )}
                   <button
-                    disabled={saving || savingPartnerOrder || !total || !pickupDate}
+                    disabled={saving || savingPartnerOrder || !total || !pickupDate || !!appliedVoucher}
                     onClick={handleSaveAndBillPartner}
                     className="w-full py-4 rounded-2xl bg-indigo-600 disabled:opacity-40 text-white font-bold text-lg active:scale-95 transition-all hover:opacity-90">
                     {savingPartnerOrder ? 'Saving…' : `Save & Bill ${billedToPartner?.partnerName ?? 'Partner'}`}
