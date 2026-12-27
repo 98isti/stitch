@@ -101,11 +101,25 @@ class LazyRouteErrorBoundary extends React.Component<
             ? 'A newer version of the app may be available. Go back to continue your current activity.'
             : error.message.slice(0, 100)}
         </p>
-        <button
-          onClick={() => { this.setState({ error: null }); window.history.back() }}
-          className="px-4 py-2 rounded-xl border border-gray-200 text-sm text-gray-600 hover:bg-gray-50 mt-1">
-          ← Go back
-        </button>
+        {/* Go back when there is in-app history; show Home link for direct URL
+           open (history.length <= 1) where Back would have nowhere to go. */
+        window.history.length > 1
+          ? (
+            <button
+              onClick={() => { this.setState({ error: null }); window.history.back() }}
+              className="px-4 py-2 rounded-xl border border-gray-200 text-sm text-gray-600 hover:bg-gray-50 mt-1">
+              ← Go back
+            </button>
+          ) : (
+            /* No prior history (fresh browser open of this URL) — Back would
+               go nowhere. Link to POS or Management home by device mode. */
+            <a
+              href={localStorage.getItem('stitch_device_mode') === 'management' ? '/mgmt-orders' : '/pos'}
+              className="px-4 py-2 rounded-xl border border-gray-200 text-sm text-gray-600 hover:bg-gray-50 mt-1 inline-block">
+              ← Home
+            </a>
+          )
+        }
       </div>
     )
   }
