@@ -22,3 +22,13 @@ export const db = getFirestore(app)
 
 import { getStorage } from 'firebase/storage'
 export const storage = getStorage(app)
+
+// ── Test-only emulator connection ─────────────────────────────────────────
+// Activated only when VITE_USE_EMULATOR=true is set at build time.
+// Never set in the Cloudflare production build.
+import { connectAuthEmulator } from 'firebase/auth'
+import { connectFirestoreEmulator } from 'firebase/firestore'
+if (import.meta.env.VITE_USE_EMULATOR === 'true') {
+  connectAuthEmulator(auth, 'http://localhost:9099', { disableWarnings: true })
+  connectFirestoreEmulator(db, 'localhost', 8080)
+}

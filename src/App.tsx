@@ -98,26 +98,14 @@ class LazyRouteErrorBoundary extends React.Component<
         </p>
         <p className="text-xs text-gray-400 max-w-xs">
           {isChunkError
-            ? 'A newer version of the app may be available. Your current work is safe — this only affects this page.'
+            ? 'A newer version of the app may be available. Go back to continue your current activity.'
             : error.message.slice(0, 100)}
         </p>
-        <div className="flex gap-3 mt-1">
-          <button
-            onClick={() => { this.setState({ error: null }); window.history.back() }}
-            className="px-4 py-2 rounded-xl border border-gray-200 text-sm text-gray-600 hover:bg-gray-50">
-            ← Go back
-          </button>
-          {isChunkError && (
-            <button
-              onClick={() => window.location.reload()}
-              className="px-4 py-2 rounded-xl bg-navy text-white text-sm font-semibold">
-              Reload page
-            </button>
-          )}
-        </div>
-        {isChunkError && (
-          <p className="text-[11px] text-gray-300">Only reload when no sale is in progress</p>
-        )}
+        <button
+          onClick={() => { this.setState({ error: null }); window.history.back() }}
+          className="px-4 py-2 rounded-xl border border-gray-200 text-sm text-gray-600 hover:bg-gray-50 mt-1">
+          ← Go back
+        </button>
       </div>
     )
   }
